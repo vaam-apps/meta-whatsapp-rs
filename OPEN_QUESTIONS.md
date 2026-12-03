@@ -5,7 +5,7 @@ entry says what the code does today, so nothing here is a hidden default.
 
 **From 2026-09-26 the owner delegates these decisions**, under the rule
 in [AGENTS.md § Decisions](AGENTS.md#decisions) (and
-[design §10](docs/design/server.md#10-decisions) for the service): an
+[design §10](https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/design/server.md#10-decisions) for the service): an
 entry is decided when its choice ships swappable, or names the roadmap
 item that adds the swap. Legal and terms-of-service choices, and what
 cannot be undone (irreversible deletion or data migrations, released

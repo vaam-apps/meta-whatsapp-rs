@@ -29,7 +29,7 @@ condition: every choice stays swappable. The rule:
   proposes a choice, in its report and its PR body; it does not record
   one.
 - **What it covers**: the entries of `OPEN_QUESTIONS.md`, the design's
-  D-rows ([design §10](design/server.md#10-decisions)), and any
+  D-rows ([design §10](https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/design/server.md#10-decisions)), and any
   decision a task meets on the way.
 - **The test**: a choice may be decided when it ships swappable (behind
   a trait, a port or a setting, with a documented way to swap it), or
