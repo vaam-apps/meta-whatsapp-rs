@@ -7,6 +7,9 @@ below and applies to humans and coding agents alike.
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) lists the decisions the code has not
 made, and how each was decided under the owner's delegation.
 
+The working detail for coding agents is in
+[docs/contributing.agent.md](docs/contributing.agent.md).
+
 ## Environment
 
 Either open the repo in the dev container (see
