@@ -12,7 +12,7 @@ Part of [Production](../production.md).
 | vault key(s) | encrypting merchants' tokens, and a Solution Partner's credit ledger | secret manager, **not** the vault's database | at least yearly, at once on a suspected exposure ([below](#vault-key-cadence)): `VaultKeys::new(new).with_previous(old)`, `vault.rotate(&waba_id)` for every WABA ever onboarded (offboarded ones too: the credit ledger outlives the token), `vault.rotate_business(&business_id)` for each business revoked by business id alone, then drop the old key once none failed |
 | OTP pepper | keyed hashes of codes and numbers | secret manager, not the OTP database | invalidates outstanding codes and resets limits |
 | merchants' business tokens | acting as a merchant | the vault only | merchant reconnects (no refresh) |
-| two-step PINs | registering numbers | not stored by meta-whatsapp-rs; the examples ask the merchant per attempt | asked per attempt, never stored ([decided](../../../OPEN_QUESTIONS.md#embedded-signup-onboarding-merchants) 4) |
+| two-step PINs | registering numbers | not stored by meta-whatsapp-rs; the examples ask the merchant per attempt | asked per attempt, never stored ([decided](../../open-questions/embedded-signup-onboarding-merchants.md#embedded-signup-onboarding-merchants) 4) |
 
 ### Vault key cadence
 

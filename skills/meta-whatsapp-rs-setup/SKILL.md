@@ -147,10 +147,10 @@ decoding and the credential host allowlist. Mark a POST
 - No token refresh: system user tokens come from Business Settings,
   merchants' from Embedded Signup or `Business::system_user_access_token`,
   and an expired one (`ErrorKind::Authentication`, code 190) means a new one
-  ([OPEN_QUESTIONS.md #8](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#embedded-signup-onboarding-merchants),
+  ([OPEN_QUESTIONS.md #8](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/embedded-signup-onboarding-merchants.md#embedded-signup-onboarding-merchants),
   decided on 2026-09-26: no refresh).
 - `meta_whatsapp_rs::client` is both a module and a function
-  ([OPEN_QUESTIONS.md #2](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#naming-and-publishing),
+  ([OPEN_QUESTIONS.md #2](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/naming-and-publishing.md#naming-and-publishing),
   decided on 2026-09-26: it stays both).
 
 ## Related skills

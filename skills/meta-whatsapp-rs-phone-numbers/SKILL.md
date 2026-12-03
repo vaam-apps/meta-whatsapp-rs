@@ -145,7 +145,7 @@ match number.set_username(username, None).await {
 
 - No PIN storage or recovery: the caller supplies the PIN on every
   attempt
-  ([OPEN_QUESTIONS.md #4](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#embedded-signup-onboarding-merchants),
+  ([OPEN_QUESTIONS.md #4](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/embedded-signup-onboarding-merchants.md#embedded-signup-onboarding-merchants),
   decided on 2026-09-26).
 - Not wrapped: WABA creation, system users, withdrawing an Official
   Business Account application (no documented field).

@@ -118,7 +118,7 @@ is gone).
 - No token refresh: `expires_at` records Meta's expiry when there is one;
   an `ErrorKind::Authentication` (190) on a merchant's calls means running
   Embedded Signup again
-  ([OPEN_QUESTIONS.md #8](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#embedded-signup-onboarding-merchants),
+  ([OPEN_QUESTIONS.md #8](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/embedded-signup-onboarding-merchants.md#embedded-signup-onboarding-merchants),
   decided on 2026-09-26: no refresh). Ahead of the lapse,
   `vault.token_expiry(&waba_id, DEFAULT_EXPIRY_LEAD)` reports a
   `TokenExpiry` (`is_due()` within 7 days) from the clear metadata,

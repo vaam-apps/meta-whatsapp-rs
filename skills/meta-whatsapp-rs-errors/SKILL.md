@@ -149,7 +149,7 @@ pub fn after_failed_send(e: &Error) -> Resend {
   `callback_data`).
 - Webhook sink errors fail the whole batch, except `SinkError::Permanent`
   with a dead-letter store, which keeps that event and delivers the rest
-  ([OPEN_QUESTIONS.md #30](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#webhooks-and-live-updates),
+  ([OPEN_QUESTIONS.md #30](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/webhooks-and-live-updates.md#webhooks-and-live-updates),
   roadmap L21a).
 
 ## Related skills

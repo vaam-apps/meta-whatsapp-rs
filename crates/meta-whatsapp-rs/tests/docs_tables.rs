@@ -444,11 +444,7 @@ fn parity_rows() -> (Vec<ParityRow>, Vec<String>) {
             problems.push(format!("{at}: {why}"));
             None
         });
-        rows.push(ParityRow {
-            at,
-            number,
-            status,
-        });
+        rows.push(ParityRow { at, number, status });
     }
     (rows, problems)
 }
@@ -550,7 +546,9 @@ fn roadmap_data() -> toml::Table {
 fn roadmap_items() -> Vec<Item> {
     let data = roadmap_data();
     let text = |item: &toml::Table, key: &str| -> Option<String> {
-        item.get(key).and_then(toml::Value::as_str).map(str::to_owned)
+        item.get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
     };
     data.get("item")
         .and_then(toml::Value::as_array)
@@ -804,10 +802,8 @@ fn cited_decisions(line: &str) -> Vec<u32> {
 fn parity_rows_statuses_and_counts() {
     let markdown = doc(PARITY);
     let (rows, mut problems) = parity_rows();
-    let numbered: Vec<(String, u32, ())> = rows
-        .iter()
-        .map(|r| (r.at.clone(), r.number, ()))
-        .collect();
+    let numbered: Vec<(String, u32, ())> =
+        rows.iter().map(|r| (r.at.clone(), r.number, ())).collect();
     problems.extend(numbering_problems(PARITY, &numbered));
     let counted: Vec<&Status> = rows.iter().filter_map(|r| r.status.as_ref()).collect();
     let tally = |grade: fn(&Status) -> Grade| -> Vec<u32> {
@@ -1189,7 +1185,11 @@ fn the_roadmap_page_lists_the_open_items() {
         .collect();
     let listed: BTreeSet<String> = prose_lines(&doc(ROADMAP_PAGE))
         .into_iter()
-        .filter_map(|(_, line)| line.strip_prefix("- **")?.split_once(". ").map(|(id, _)| id))
+        .filter_map(|(_, line)| {
+            line.strip_prefix("- **")?
+                .split_once(". ")
+                .map(|(id, _)| id)
+        })
         .filter(|id| is_item_id(id))
         .map(str::to_owned)
         .collect();
@@ -1320,10 +1320,7 @@ fn open_questions_are_counted_and_decided_once() {
 
 #[test]
 fn cited_items_decisions_and_questions_exist() {
-    let items: BTreeSet<String> = roadmap_items()
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
+    let items: BTreeSet<String> = roadmap_items().into_iter().map(|item| item.id).collect();
     let design = design_ids();
     let decisions = decisions();
     let questions = questions();

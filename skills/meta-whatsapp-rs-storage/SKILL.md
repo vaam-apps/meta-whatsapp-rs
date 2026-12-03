@@ -152,7 +152,7 @@ that made U+0000 lossless (PR #7, 2026-09-25).
 - No Redis Cluster or Sentinel over TLS (`RedisTls` is one server, roadmap L21c), no backups
   of inbox history; a `RedisConversationStore` keeps a whole inbox on one shard.
 - Message ids are unique per store, not per business number
-  ([open question 33](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#cms-inbox)).
+  ([open question 33](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/cms-inbox.md#cms-inbox)).
 
 ## Related skills
 

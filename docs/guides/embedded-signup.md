@@ -73,7 +73,7 @@ The guide is split into pages, in reading order.
 
 ## Decisions
 
-Read [OPEN_QUESTIONS.md § Embedded Signup](../../OPEN_QUESTIONS.md#embedded-signup-onboarding-merchants)
+Read [OPEN_QUESTIONS.md § Embedded Signup](../open-questions/embedded-signup-onboarding-merchants.md#embedded-signup-onboarding-merchants)
 before production. Each was a product call, decided on 2026-09-26 under
 the owner's delegation; where the decision needs code, the code still
 does what "Today" says until its roadmap item lands (#3, Tech Provider
