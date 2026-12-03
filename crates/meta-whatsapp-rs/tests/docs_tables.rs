@@ -17,9 +17,9 @@
 //!   every one is a gap, and the service's items are its cited rows' items.
 //! - **`docs/coverage.md`**: rows numbered once, each with its anchor, each
 //!   status one of the file's words.
-//! - **`docs/roadmap.md`**: item ids unique; every item has non-empty
-//!   `After:` and `Decisive:` lines, and a library item its `Kind:`; the
-//!   `After:` lines make no cycle; every item is in exactly one wave, no
+//! - **`docs/data/roadmap.toml`** (the roadmap's items, as data): item ids
+//!   unique; every item has a non-empty `after` and `decisive`, and a
+//!   library item its `kind`; the `after` fields make no cycle; every item is in exactly one wave, no
 //!   earlier than what it comes after; every parity row an item cites
 //!   exists and is open (partial or a gap) on some side while the item is
 //!   not ticked, and a library item (L, B) or a service item (M, S) that
@@ -28,13 +28,15 @@
 //!   follow-up such as B2a, is not checked here: that it has a row, when
 //!   it brings a capability, is the review's to see);
 //!   every library row that is partial or a gap is cited by an item, and
-//!   every item a service status names cites that row.
+//!   every item a service status names cites that row. `docs/roadmap.md`
+//!   lists exactly the items that are not done.
 //! - **`OPEN_QUESTIONS.md`**: entries numbered once, each decided or left
 //!   open exactly once, and the header's counts equal a recount.
 //! - **Citations** in every Markdown document (the root ones, `docs/`,
 //!   the consumer skills, `.claude/agents` and `.claude/skills`): every
 //!   roadmap item id (S1, L20a, M5c3, or a family such as M5), design
-//!   decision (D26) and open question (`OPEN_QUESTIONS` #26) exists.
+//!   decision (D26, listed in `docs/data/design.toml`) and open question
+//!   (`OPEN_QUESTIONS` #26) exists.
 //! - **Symbols**: every backticked Rust path in a Library or Service cell
 //!   of the two tables resolves. `client::`, `webhooks::`, `core::`,
 //!   `adapters::`, `typst::`, `inbox::`, `server::`, `server_core::` and
@@ -68,9 +70,12 @@ use std::path::{Component, Path, PathBuf};
 const PARITY: &str = "docs/parity.md";
 const CATEGORIES: &str = "docs/categories.md";
 const COVERAGE: &str = "docs/coverage.md";
-const ROADMAP: &str = "docs/roadmap.md";
+/// The roadmap's items and waves, as data; `ROADMAP_PAGE` lists the open ones.
+const ROADMAP: &str = "docs/data/roadmap.toml";
+const ROADMAP_PAGE: &str = "docs/roadmap.md";
 const QUESTIONS: &str = "OPEN_QUESTIONS.md";
-const DESIGN: &str = "docs/design/server.md";
+/// The ids the service's design defined (its decisions, its library batches).
+const DESIGN: &str = "docs/data/design.toml";
 
 /// The planning docs.
 const PLANNING: &[&str] = &[
@@ -78,6 +83,7 @@ const PLANNING: &[&str] = &[
     CATEGORIES,
     COVERAGE,
     ROADMAP,
+    ROADMAP_PAGE,
     QUESTIONS,
     DESIGN,
     "AGENTS.md",
@@ -307,55 +313,6 @@ fn expand_numbers(list: &str) -> Result<Vec<u32>, String> {
     Ok(out)
 }
 
-/// The parity rows `text` cites: `row 48`, `rows 17, 85–88`,
-/// `rows 90's Meta side, 127`; never `coverage row 33`.
-fn cited_rows(text: &str) -> BTreeSet<u32> {
-    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = text.to_lowercase();
-    let mut rows = BTreeSet::new();
-    for (at, _) in lower.match_indices("row") {
-        let starts_word = lower[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric());
-        if !starts_word || lower[..at].ends_with("coverage ") {
-            continue;
-        }
-        let after = &text[at + 3..];
-        let after = after.strip_prefix('s').unwrap_or(after);
-        let Some(mut rest) = after.strip_prefix(' ') else {
-            continue;
-        };
-        loop {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            let Ok(first) = digits.parse::<u32>() else {
-                break;
-            };
-            rest = &rest[digits.len()..];
-            if let Some(tail) = rest.strip_prefix('–') {
-                let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
-                let last: u32 = digits.parse().unwrap_or(first);
-                rows.extend(first..=last);
-                rest = &tail[digits.len()..];
-            } else {
-                rows.insert(first);
-            }
-            if let Some(tail) = rest.strip_prefix("'s ") {
-                let end = tail.find([',', ';', ')']).unwrap_or(tail.len());
-                rest = &tail[end..];
-            }
-            match rest
-                .strip_prefix(", ")
-                .or_else(|| rest.strip_prefix(" and "))
-            {
-                Some(tail) if tail.starts_with(|c: char| c.is_ascii_digit()) => rest = tail,
-                _ => break,
-            }
-        }
-    }
-    rows
-}
-
 // ─── Statuses ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -538,63 +495,50 @@ fn id_parts(id: &str) -> (char, u32, &str) {
     (letter, id[1..=digits].parse().unwrap(), &id[1 + digits..])
 }
 
-/// A roadmap item.
+/// A roadmap item, as `docs/data/roadmap.toml` writes it.
 struct Item {
     id: String,
     ticked: bool,
-    block: String,
+    rows: BTreeSet<u32>,
     after: Option<String>,
     decisive: Option<String>,
     kind: Option<String>,
 }
 
-impl Item {
-    fn new(lines: &[&str]) -> Self {
-        let first = lines[0];
-        let ticked = first.starts_with("- [x]");
-        let id = first[8..].split('.').next().unwrap().to_owned();
-        let bullet = |label: &str| -> Option<String> {
-            let start = lines
-                .iter()
-                .position(|l| l.trim_start().starts_with(&format!("- **{label}:**")))?;
-            let mut text = lines[start].trim_start()[label.len() + 7..].to_owned();
-            for line in &lines[start + 1..] {
-                if line.trim_start().starts_with("- ") {
-                    break;
-                }
-                text.push(' ');
-                text.push_str(line.trim());
-            }
-            Some(text.trim().to_owned())
-        };
-        Self {
-            id,
-            ticked,
-            block: lines.join("\n"),
-            after: bullet("After"),
-            decisive: bullet("Decisive"),
-            kind: bullet("Kind"),
-        }
-    }
+fn roadmap_data() -> toml::Table {
+    doc(ROADMAP)
+        .parse()
+        .unwrap_or_else(|e| panic!("{ROADMAP}: {e}"))
 }
 
-fn roadmap_items(markdown: &str) -> Vec<Item> {
-    let mut items = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    for line in markdown.lines() {
-        let starts = line.starts_with("- [ ] **") || line.starts_with("- [x] **");
-        if (starts || line.starts_with('#')) && !current.is_empty() {
-            items.push(Item::new(&current));
-            current.clear();
-        }
-        if starts || !current.is_empty() {
-            current.push(line);
-        }
-    }
-    if !current.is_empty() {
-        items.push(Item::new(&current));
-    }
-    items
+fn roadmap_items() -> Vec<Item> {
+    let data = roadmap_data();
+    let text = |item: &toml::Table, key: &str| -> Option<String> {
+        item.get(key).and_then(toml::Value::as_str).map(str::to_owned)
+    };
+    data.get("item")
+        .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| panic!("{ROADMAP}: no [[item]]"))
+        .iter()
+        .map(|item| {
+            let item = item.as_table().expect("an [[item]] is a table");
+            Item {
+                id: text(item, "id").unwrap_or_default(),
+                ticked: item.get("done").and_then(toml::Value::as_bool) == Some(true),
+                rows: item
+                    .get("rows")
+                    .and_then(toml::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(toml::Value::as_integer)
+                    .filter_map(|n| u32::try_from(n).ok())
+                    .collect(),
+                after: text(item, "after"),
+                decisive: text(item, "decisive"),
+                kind: text(item, "kind"),
+            }
+        })
+        .collect()
 }
 
 /// The items `id` stands for: itself, or the items of a range ending at
@@ -638,16 +582,19 @@ fn names_items(id: &str, ids: &BTreeSet<String>) -> bool {
         })
 }
 
-/// The ids the design's own tables use for work done before the roadmap:
+/// The ids the design's own tables used for work done before the roadmap:
 /// its §9 library rows (L1–L6) and the M1 milestone's parts.
 fn design_ids() -> BTreeSet<String> {
-    let design = doc(DESIGN);
-    let mut ids: BTreeSet<String> = design
-        .lines()
-        .filter_map(|l| l.strip_prefix("| L"))
-        .filter_map(|rest| rest.split(' ').next())
-        .filter(|n| n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty())
-        .map(|n| format!("L{n}"))
+    let data: toml::Table = doc(DESIGN)
+        .parse()
+        .unwrap_or_else(|e| panic!("{DESIGN}: {e}"));
+    let mut ids: BTreeSet<String> = data
+        .get("library_batches")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
         .collect();
     ids.extend(["M1", "M1a", "M1b", "M1c"].map(str::to_owned));
     ids
@@ -687,25 +634,22 @@ fn after_cycle(graph: &BTreeMap<String, BTreeSet<String>>) -> Option<Vec<String>
         .find_map(|id| visit(id, graph, &mut done, &mut Vec::new()))
 }
 
-/// The wave table: (rank, the items in the wave's cell), in order.
-fn waves(markdown: &str) -> Vec<(u32, String)> {
-    let Some(start) = markdown.find("## Order") else {
-        return Vec::new();
-    };
-    markdown[start..]
-        .lines()
-        .skip_while(|l| !l.starts_with('|'))
-        .take_while(|l| l.starts_with('|'))
-        .skip(2)
-        .filter_map(|l| {
-            let inner = l.strip_prefix("| ")?.strip_suffix(" |")?;
-            let (wave, items) = inner.split_once(" | ")?;
-            let rank = if wave == "last" {
+/// The waves: (rank, the items in the wave's cell), in order.
+fn waves() -> Vec<(u32, String)> {
+    roadmap_data()
+        .get("wave")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|wave| {
+            let wave = wave.as_table()?;
+            let label = wave.get("wave")?.as_str()?;
+            let rank = if label == "last" {
                 u32::MAX
             } else {
-                wave.parse().ok()?
+                label.parse().ok()?
             };
-            Some((rank, items.to_owned()))
+            Some((rank, wave.get("items")?.as_str()?.to_owned()))
         })
         .collect()
 }
@@ -754,12 +698,17 @@ fn closed_questions() -> BTreeSet<u32> {
         .collect()
 }
 
-/// The design's decision ids (§10's table).
+/// The design's decision ids (§10's table, as `docs/data/design.toml`'s
+/// `[decisions]`).
 fn decisions() -> BTreeSet<u32> {
-    doc(DESIGN)
-        .lines()
-        .filter_map(|l| l.strip_prefix("| D"))
-        .filter_map(|rest| rest.split(' ').next()?.parse().ok())
+    let data: toml::Table = doc(DESIGN)
+        .parse()
+        .unwrap_or_else(|e| panic!("{DESIGN}: {e}"));
+    data.get("decisions")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|t| t.keys())
+        .filter_map(|key| key.strip_prefix('D')?.parse().ok())
         .collect()
 }
 
@@ -1082,7 +1031,7 @@ fn categories_agree_with_parity_and_coverage() {
 
 #[test]
 fn roadmap_items_waves_and_dependencies() {
-    let items = roadmap_items(&doc(ROADMAP));
+    let items = roadmap_items();
     assert!(
         items.len() >= 50,
         "only {} roadmap items found",
@@ -1099,13 +1048,13 @@ fn roadmap_items_waves_and_dependencies() {
         }
         if item.after.as_deref().is_none_or(str::is_empty) {
             problems.push(format!(
-                "{ROADMAP}: {} has no `After:` line, or an empty one (\"nothing.\" when none)",
+                "{ROADMAP}: {} has no `after`, or an empty one (\"nothing.\" when none)",
                 item.id
             ));
         }
         if item.decisive.as_deref().is_none_or(str::is_empty) {
             problems.push(format!(
-                "{ROADMAP}: {} has no `Decisive:` line, or an empty one",
+                "{ROADMAP}: {} has no `decisive`, or an empty one",
                 item.id
             ));
         }
@@ -1116,13 +1065,13 @@ fn roadmap_items_waves_and_dependencies() {
         });
         if item.id.starts_with('L') && !kind_ok {
             problems.push(format!(
-                "{ROADMAP}: {} has no `Kind:` line saying additive, breaking or port change",
+                "{ROADMAP}: {} has no `kind` saying additive, breaking or port change",
                 item.id
             ));
         }
     }
     let mut wave_of: BTreeMap<String, u32> = BTreeMap::new();
-    for (rank, cell) in waves(&doc(ROADMAP)) {
+    for (rank, cell) in waves() {
         for (id, last) in id_mentions(&without_parentheses(&cell)) {
             let expanded = expand_id(&id, last.as_deref(), &ids);
             if expanded.is_empty() {
@@ -1149,7 +1098,7 @@ fn roadmap_items_waves_and_dependencies() {
     }
     if let Some(cycle) = after_cycle(&graph) {
         problems.push(format!(
-            "{ROADMAP}: the `After:` lines make a cycle: {}",
+            "{ROADMAP}: the `after` fields make a cycle: {}",
             cycle.join(" after ")
         ));
     }
@@ -1181,14 +1130,37 @@ fn roadmap_items_waves_and_dependencies() {
     assert_none(&problems, "roadmap.md's items and order");
 }
 
+/// The roadmap page lists, as `- **<id>. <title>**` bullets, exactly the
+/// items the data says are not done: one ticked in the data and left on
+/// the page, or added to the data and not to the page, fails.
+#[test]
+fn the_roadmap_page_lists_the_open_items() {
+    let open: BTreeSet<String> = roadmap_items()
+        .into_iter()
+        .filter(|item| !item.ticked)
+        .map(|item| item.id)
+        .collect();
+    let listed: BTreeSet<String> = prose_lines(&doc(ROADMAP_PAGE))
+        .into_iter()
+        .filter_map(|(_, line)| line.strip_prefix("- **")?.split_once(". ").map(|(id, _)| id))
+        .filter(|id| is_item_id(id))
+        .map(str::to_owned)
+        .collect();
+    assert!(open.len() >= 10, "only {} open items found", open.len());
+    assert_eq!(
+        listed, open,
+        "{ROADMAP_PAGE} must list exactly the items {ROADMAP} has not done"
+    );
+}
+
 #[test]
 fn every_open_row_is_planned_and_every_cited_row_is_real() {
-    let items = roadmap_items(&doc(ROADMAP));
+    let items = roadmap_items();
     let (rows, _) = parity_rows();
     let by_number: HashMap<u32, &ParityRow> = rows.iter().map(|r| (r.number, r)).collect();
     let citations: HashMap<&str, BTreeSet<u32>> = items
         .iter()
-        .map(|item| (item.id.as_str(), cited_rows(&item.block)))
+        .map(|item| (item.id.as_str(), item.rows.clone()))
         .collect();
     let mut problems = Vec::new();
     for item in &items {
@@ -1301,7 +1273,7 @@ fn open_questions_are_counted_and_decided_once() {
 
 #[test]
 fn cited_items_decisions_and_questions_exist() {
-    let items: BTreeSet<String> = roadmap_items(&doc(ROADMAP))
+    let items: BTreeSet<String> = roadmap_items()
         .into_iter()
         .map(|item| item.id)
         .collect();
@@ -2179,14 +2151,6 @@ fn links_and_anchors_in_the_docs_resolve() {
 
 #[test]
 fn the_parsers_read_what_the_docs_write() {
-    assert_eq!(
-        cited_rows("rows 90's Meta side, 127, 146–148 and 152; coverage row 33; arrows 5"),
-        BTreeSet::from([90, 127, 146, 147, 148, 152])
-    );
-    assert_eq!(
-        cited_rows("Row 112 (the bundle), (rows 136–138, 154)"),
-        BTreeSet::from([112, 136, 137, 138, 154])
-    );
     assert_eq!(
         id_mentions("S5–S9, M5c3 and SR-L2, U+0000, M1.3, L20a."),
         vec![
