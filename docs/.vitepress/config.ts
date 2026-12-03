@@ -225,6 +225,7 @@ export default defineMd3Config({
         text: "Development",
         items: [
           { text: "Development environment", link: "/dev-environment" },
+          { text: "The docs MCP server", link: "/docs-mcp" },
           { text: "Contributing", link: `${repo}/blob/main/CONTRIBUTING.md` },
           { text: "Changelog", link: `${repo}/blob/main/CHANGELOG.md` },
         ],
