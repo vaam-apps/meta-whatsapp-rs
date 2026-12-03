@@ -21,7 +21,7 @@ let erased = inbox.erase_all(&ids).await?; // `Erased`: counts only; log those, 
 ```
 
 If your webhook handler keeps dead letters
-([webhooks.md § 9](../webhooks.md#9-dead-letters)), they hold the
+([webhooks.md § 9](../webhooks/dead-letters.md#9-dead-letters)), they hold the
 customer's events too, in a store the conversation store cannot reach.
 Erase both with the facade's `meta_whatsapp_rs::erasure::Eraser`, over
 the same conversation store and dead-letter store, behind the same

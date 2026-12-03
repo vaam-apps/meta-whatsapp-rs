@@ -121,7 +121,14 @@ export default defineMd3Config({
               { text: "Coexistence", link: "/guides/embedded-signup/coexistence" },
             ],
           },
-          { text: "Webhooks", link: "/guides/webhooks" },
+          {
+            text: "Webhooks",
+            link: "/guides/webhooks",
+            collapsed: true,
+            items: [
+              { text: "Dead letters", link: "/guides/webhooks/dead-letters" },
+            ],
+          },
           {
             text: "CMS inbox",
             link: "/guides/cms-inbox",

@@ -69,7 +69,7 @@ The procedure, per erasure request:
    the operator's) and your dead
    letters for that customer: `meta_whatsapp_rs::erasure::Eraser` with
    `with_dead_letters` does step 2 and the dead letters together (L21a;
-   [webhooks.md § 9](../webhooks.md#9-dead-letters)). A dead letter is kept
+   [webhooks.md § 9](../webhooks/dead-letters.md#9-dead-letters)). A dead letter is kept
    14 days by default (`DeadLetters::with_max_age`): list that retention
    with the inbox's.
 4. Delete the customer from Meta's contact book:

@@ -62,7 +62,7 @@ Part of [Production](../production.md).
   and some decisions are not built yet (Redis TLS). Dead letters for
   webhook events a sink refuses permanently are built (L21a) but off until
   you give the handler a store
-  ([webhooks.md § 9](../webhooks.md#9-dead-letters)). The OTP namespace is
+  ([webhooks.md § 9](../webhooks/dead-letters.md#9-dead-letters)). The OTP namespace is
   required since d67b3ac; a revoked message keeps its content in the inbox
   (decided on 2026-09-25).
 - Upgrading from an older meta-whatsapp-rs revision, per commit crossed:
