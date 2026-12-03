@@ -221,6 +221,7 @@ export default defineMd3Config({
               { text: "Service", link: "/service" },
             ],
           },
+          { text: "arc42 summary", link: "/architecture/README" },
           { text: "Design: the service", link: "/design/server" },
         ],
       },

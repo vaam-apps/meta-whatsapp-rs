@@ -5,6 +5,9 @@ fix whichever is wrong, in the same PR. For task-oriented integration
 walkthroughs (Meta setup, onboarding, inbox, OTP, production), see the
 [integrator guides](guides/README.md).
 
+A short arc42 description, one page per section, is in
+[architecture/README.md](architecture/README.md).
+
 ## Goals
 
 A Rust toolkit for Meta's WhatsApp Business Platform that serves three
