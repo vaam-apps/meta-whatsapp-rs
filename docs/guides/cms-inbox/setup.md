@@ -49,7 +49,7 @@ let conversations: Arc<dyn ConversationStore> = Arc::new(PostgresConversationSto
   payload, and a trigger that names an old column would fail every
   insert), then run `migrate` once from a one-off job before starting the
   new revision. The ordered steps and timings:
-  [production.md](../production.md#7-before-going-live); the pre-flight
+  [production.md](../production/go-live.md#7-before-going-live); the pre-flight
   query that lists your objects: the `meta_whatsapp_adapters::store::postgres` docs.
   Existing rows keep their content: a NUL an older revision stored as
   U+FFFD stays U+FFFD.

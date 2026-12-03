@@ -138,7 +138,7 @@ curl -sS -X POST "$WA_SERVER/v1/numbers/106540352242922/erasures" \
   identity in clear. Ship that target to a store outside the database
   you back up: after a restore, compute the same HMAC over every
   identity the restored tables hold and erase again the ones an entry
-  lists ([production.md § 8](../production.md#8-retention-and-erasure-on-postgres)).
+  lists ([production.md § 8](../production/retention.md#8-retention-and-erasure-on-postgres)).
   A journal that cannot be written stops the erasure (`503`, nothing
   deleted).
 - **The audit event** (`customer_erased`, target `audit`) names the key,

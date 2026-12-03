@@ -149,7 +149,18 @@ export default defineMd3Config({
               { text: "Jobs, retention and testing", link: "/guides/bots/jobs" },
             ],
           },
-          { text: "Production", link: "/guides/production" },
+          {
+            text: "Production",
+            link: "/guides/production",
+            collapsed: true,
+            items: [
+              { text: "Storage", link: "/guides/production/storage" },
+              { text: "Secrets and keys", link: "/guides/production/secrets" },
+              { text: "Logs, limits, throughput and retries", link: "/guides/production/logs-and-limits" },
+              { text: "Before going live", link: "/guides/production/go-live" },
+              { text: "Retention and erasure on Postgres", link: "/guides/production/retention" },
+            ],
+          },
           {
             text: "Run the service",
             link: "/guides/server",

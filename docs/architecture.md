@@ -109,7 +109,7 @@ one-key case. There is no erasure across numbers: a `wa_id` is the same
 on every number, so one would delete other businesses' customers. What
 it does not reach, and what an integrator does about it, is in
 [cms-inbox.md § 8](guides/cms-inbox/erasure.md#8-erasing-a-customer-and-retention)
-and [production.md § 8](guides/production.md#8-retention-and-erasure-on-postgres):
+and [production.md § 8](guides/production/retention.md#8-retention-and-erasure-on-postgres):
 quotes and contact cards in other people's messages, the ids of redacted
 group messages, identities nothing connects, the webhook dedup markers
 (kept on purpose: they stop Meta's redeliveries from recording the data

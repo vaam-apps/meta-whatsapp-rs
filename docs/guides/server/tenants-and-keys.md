@@ -55,7 +55,7 @@ and since migration 8 the identifiers they name, for
 `WA_SERVER_OUTBOX_RETENTION` (7 days by default). A customer is erased
 on a number when you ask ("Erasing a customer" below); Postgres's own
 copies (dead rows, WAL, replicas, backups, statement logs) are yours to
-handle ([production.md § 8](../production.md#8-retention-and-erasure-on-postgres)).
+handle ([production.md § 8](../production/retention.md#8-retention-and-erasure-on-postgres)).
 
 ## Tenants and keys
 
@@ -171,7 +171,7 @@ at 55 s: a walk too large to finish in time answers `504 timeout` with
 part of the tokens rotated. Repeating it is safe (tokens already under
 the new key are only read), and the command has no deadline. Rotate at
 least yearly, and at once on a suspected exposure
-([production guide](../production.md#vault-key-cadence)).
+([production guide](../production/secrets.md#vault-key-cadence)).
 
 Solution Partner onboarding keeps records past a WABA's binding: its
 credit ledger outlives the token, and a business's revocation marker

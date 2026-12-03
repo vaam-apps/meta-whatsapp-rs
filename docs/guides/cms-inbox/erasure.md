@@ -70,7 +70,7 @@ What the erasure does not reach, and what you do about it:
   `identities` returns.
 - **In Postgres**: dead rows and index entries until `VACUUM`, the WAL,
   replicas, change-data-capture consumers, backups, and statement logs
-  ([production.md § 8](../production.md#8-retention-and-erasure-on-postgres):
+  ([production.md § 8](../production/retention.md#8-retention-and-erasure-on-postgres):
   vacuum, an erasure journal replayed after any restore,
   `log_parameter_max_length = 0`).
 - **Outside the store**: the webhook dedup markers (hashed, 7 days: keep
@@ -88,7 +88,7 @@ What the erasure does not reach, and what you do about it:
   with the identities collected before the erasure (after it, the store
   connects none of them); they also hold phone numbers, contact keys
   and parent BSUIDs, which it refuses, so skip what `UserId::is_bsuid`
-  rejects rather than abort; [production.md § 8](../production.md#8-retention-and-erasure-on-postgres)
+  rejects rather than abort; [production.md § 8](../production/retention.md#8-retention-and-erasure-on-postgres)
   says what it still leaves; the WhatsApp Business app under
   coexistence).
 - **Afterwards**: what arrives after the erasure is recorded as any new
