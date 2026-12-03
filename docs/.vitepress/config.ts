@@ -202,7 +202,25 @@ export default defineMd3Config({
       {
         text: "Architecture and design",
         items: [
-          { text: "Architecture", link: "/architecture" },
+          {
+            text: "Architecture",
+            link: "/architecture",
+            collapsed: true,
+            items: [
+              { text: "Stable identifiers", link: "/stable-identifiers" },
+              { text: "Error tree", link: "/error-tree" },
+              { text: "Client", link: "/client" },
+              { text: "Credentials", link: "/credentials" },
+              { text: "Feature modules", link: "/feature-modules" },
+              { text: "Embedded Signup module", link: "/embedded-signup-module" },
+              { text: "Partner modes", link: "/partner-modes" },
+              { text: "Webhooks crate", link: "/webhooks-crate" },
+              { text: "Adapters", link: "/adapters" },
+              { text: "CMS inbox", link: "/inbox" },
+              { text: "Bot framework", link: "/bot-framework" },
+              { text: "Service", link: "/service" },
+            ],
+          },
           { text: "Design: the service", link: "/design/server" },
         ],
       },
