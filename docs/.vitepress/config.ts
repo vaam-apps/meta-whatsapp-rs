@@ -107,7 +107,20 @@ export default defineMd3Config({
         items: [
           { text: "Which guide for which job", link: "/guides/README" },
           { text: "Meta setup and first message", link: "/guides/getting-started" },
-          { text: "Embedded Signup", link: "/guides/embedded-signup" },
+          {
+            text: "Embedded Signup",
+            link: "/guides/embedded-signup",
+            collapsed: true,
+            items: [
+              { text: "Set up and start", link: "/guides/embedded-signup/start" },
+              { text: "Complete and resume", link: "/guides/embedded-signup/complete" },
+              { text: "The token vault, routing and offboarding", link: "/guides/embedded-signup/vault" },
+              { text: "Solution Partner mode", link: "/guides/embedded-signup/solution-partner" },
+              { text: "Solution Partner mode: offboarding and verification", link: "/guides/embedded-signup/solution-partner-offboarding" },
+              { text: "Several WABAs, hosted signup and pre-verified numbers", link: "/guides/embedded-signup/variants" },
+              { text: "Coexistence", link: "/guides/embedded-signup/coexistence" },
+            ],
+          },
           { text: "Webhooks", link: "/guides/webhooks" },
           {
             text: "CMS inbox",

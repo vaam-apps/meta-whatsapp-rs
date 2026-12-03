@@ -375,7 +375,7 @@ notification queue on top must be idempotent itself: tag each message with
   merchant's); templates approved in every language you send.
 - Tech Provider: App Review passed with Advanced access; Embedded Signup
   domains and configuration set ([embedded-signup.md](embedded-signup.md)).
-- Solution Partner ([embedded-signup.md](embedded-signup.md#solution-partner-mode)):
+- Solution Partner ([embedded-signup.md](embedded-signup/solution-partner.md#solution-partner-mode)):
   - the system user's token, id and your credit line id in the secret
     manager and configuration; a currency for every merchant (or a
     default);
