@@ -4,7 +4,7 @@ What is left before meta-whatsapp-rs reaches parity as the owner defined
 it on 2026-09-26: Meta's Cloud API, plus Zaileys' framework features
 ([parity.md](parity.md)). This page lists the open items. Every item, done
 or open, with its waves, its decisive test and the parity rows it cites, is
-data in [docs/data/roadmap.toml](data/roadmap.toml), which the docs tests
+data in [docs/data/roadmap.toml](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/data/roadmap.toml), which the docs tests
 read. The history of what landed, item by item, is in the roadmap as it was
 at commit `74a41ab`:
 [docs/roadmap.md at 74a41ab](https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/roadmap.md).

@@ -11,7 +11,7 @@ What the code and the tests read from it stays here:
 
 - [The error model](../guides/server/error-model.md): section 5, word for
   word. The service's tests read its table of codes.
-- [docs/data/design.toml](../data/design.toml): the decision ids and the
+- [docs/data/design.toml](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/data/design.toml): the decision ids and the
   library batches L1 to L6, which the docs cite.
 
 How the service works today: [Service](../service.md) and
