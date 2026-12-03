@@ -247,4 +247,4 @@ segmentation, catalog inventory management, and conversion tracking
 through Meta's Conversions API. Payments are typed, not handled for you:
 India's and Brazil's order messages and payment templates, India's
 checkout button templates and their checkout endpoint, are
-`meta_whatsapp_client::payments` ([coverage.md](../coverage.md#row-32)).
+`meta_whatsapp_client::payments` ([coverage.md](../coverage/rows-32-34.md#row-32)).
