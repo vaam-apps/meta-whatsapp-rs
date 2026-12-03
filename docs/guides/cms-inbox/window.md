@@ -48,7 +48,7 @@ at the inbox's clock); `check_reply` is what `reply` will decide.
   records these as *window events*, never as messages (no history row, no
   unread count), and `inbox.window(&key)` opens from the latest of the
   customer's last message and the latest window event
-  ([open question](../../../OPEN_QUESTIONS.md#cms-inbox) 32). Which call
+  ([open question](../../open-questions/cms-inbox.md#cms-inbox) 32). Which call
   webhooks count: a `USER_INITIATED` `connect`, `call_created` (SIP) or
   `terminate`; a call status `ACCEPTED`; a `BUSINESS_INITIATED`
   `terminate` with a `start_time` (the call was picked up). Not a

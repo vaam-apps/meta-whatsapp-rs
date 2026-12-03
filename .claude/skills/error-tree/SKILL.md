@@ -28,20 +28,20 @@ Error ─ Api(GraphApiError) → .kind(): ErrorKind   (branch here)
 - **Classify by `code`** (Meta's guidance), in
   `crates/meta-whatsapp-core/src/error/graph.rs` `ErrorKind::from_code`. A new code →
   extend the match *and* the spot-check test; cite the doc row.
-- **A new `ErrorKind` variant** goes before `Unknown` (which stays last),
-  into `ErrorKind::ALL` (the build fails otherwise: a `const` assertion
-  checks the list's length against `Unknown`'s position), and gets a new
-  `snake_case` name in `ErrorKind::as_str` plus a row in `PINNED_NAMES`.
-  **Never change an existing name**, even when renaming a variant: it is
-  a stable error code that callers store and compare (an HTTP API's
+- **A new `ErrorKind` variant** goes before `Unknown` (which stays last).
+  It goes into `ErrorKind::ALL`: the build fails otherwise, as a `const`
+  assertion checks the list's length against `Unknown`'s position. It gets
+  a new `snake_case` name in `ErrorKind::as_str` and a row in `PINNED_NAMES`.
+  **Never change an existing name**, even when renaming a variant. The name
+  is a stable error code that callers store and compare (an HTTP API's
   error code, metrics labels). Code that maps kinds iterates
-  `ErrorKind::ALL` in its tests, so the new kind fails them until it is
-  decided there too: the service's HTTP status table
-  (`crates/meta-whatsapp-server-core/src/error.rs`, `kind_code` and `CODES`;
-  `crates/meta-whatsapp-server/tests/errors.rs`, which reads the table of
-  `docs/design/server.md` section 5.2: add the code there too) is one,
-  and its codes are a public contract (the OpenAPI document's
-  `ErrorCode`, regenerate and commit it).
+  `ErrorKind::ALL` in its tests, so the new kind fails them until you
+  decide it there too. The service's HTTP status table is one such place:
+  `crates/meta-whatsapp-server-core/src/error.rs` (`kind_code` and `CODES`)
+  and `crates/meta-whatsapp-server/tests/errors.rs`. That test reads the
+  table of section 5.2 in `docs/guides/server/error-model.md`: add the code
+  there too. The codes are a public contract (the OpenAPI document's
+  `ErrorCode`): regenerate the document and commit it.
 - `is_retryable()` = could succeed later. **Safe to resend automatically**
   is separate, and there is one rule for it: `Error::may_resend()` —
   a throttling kind (`ErrorKind::is_rejected_before_processing()`) on any

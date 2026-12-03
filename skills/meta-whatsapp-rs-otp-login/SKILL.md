@@ -151,7 +151,7 @@ the namespace changes its keys (`NotFound`, limits restart).
   per-IP or per-device throttle in front of `issue`.
 - It does not choose the namespace: your tenant model does. The issue
   limit default stays and the pepper is yours to hold, both decided on
-  2026-09-26 ([OPEN_QUESTIONS.md #13, #14](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/OPEN_QUESTIONS.md#authentication-otp)).
+  2026-09-26 ([OPEN_QUESTIONS.md #13, #14](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/open-questions/authentication-otp.md#authentication-otp)).
 
 ## Related skills
 

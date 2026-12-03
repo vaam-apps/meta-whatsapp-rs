@@ -56,7 +56,7 @@ let conversations: Arc<dyn ConversationStore> = Arc::new(PostgresConversationSto
 - A message id is stored once per store: if the same id ever arrives on two
   of your business numbers (e.g. a group both are in), it is kept only under
   the first conversation that recorded it
-  ([open question](../../../OPEN_QUESTIONS.md#cms-inbox) 33).
+  ([open question](../../open-questions/cms-inbox.md#cms-inbox) 33).
 - `MemoryConversationStore` is for tests and demos.
   `SqliteConversationStore` (feature `sqlite`) keeps the inbox in a file
   for one process on one machine, and `RedisConversationStore` (feature

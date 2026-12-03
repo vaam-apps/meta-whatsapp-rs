@@ -70,7 +70,7 @@ The first `create` of a business must carry `accept_terms()` (without it:
 Accepting accepts Meta's marketing messages terms on the business's behalf:
 a legal act, not a technical one. meta-whatsapp-rs decides nothing legal:
 `accept_terms()` is the explicit call, and making it is your decision for
-your deployment ([open question](../../OPEN_QUESTIONS.md#product-details)
+your deployment ([open question](../open-questions/product-details.md#product-details)
 26, decided on that basis). Meta's page says a webhook notifies you of each
 subscription but does not document its payload; meta-whatsapp-rs has no typed event
 for it, so it would arrive as `WebhookEvent::Unknown` (or an unknown
@@ -247,4 +247,4 @@ segmentation, catalog inventory management, and conversion tracking
 through Meta's Conversions API. Payments are typed, not handled for you:
 India's and Brazil's order messages and payment templates, India's
 checkout button templates and their checkout endpoint, are
-`meta_whatsapp_client::payments` ([coverage.md](../coverage.md#row-32)).
+`meta_whatsapp_client::payments` ([coverage.md](../coverage/rows-32-34.md#row-32)).

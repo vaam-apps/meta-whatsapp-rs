@@ -1,0 +1,1143 @@
+# The roadmap's items and waves: the data the roadmap tests read
+# (crates/meta-whatsapp-rs/tests/docs_tables.rs). docs/roadmap.md lists the
+# open items for people; each item, done or not, is here.
+#
+# An item: its id (S, U, B, L, M or P, a number, then a letter and digits
+# for one pull request of a family), `done` once it has landed, its title,
+# the parity rows it cites, what it comes `after` ("nothing." when none),
+# its `decisive` test, and for a library item (L) its `kind`: additive,
+# breaking or port change. A wave lists the items that may build in it.
+# Each item as written before 2026-12-03, with what landed: docs/roadmap.md
+# at 74a41ab (https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/roadmap.md).
+
+[[wave]]
+wave = "0"
+items = "this plan (parity, categories, roadmap, decisions)"
+
+[[wave]]
+wave = "1"
+items = "S1 (server core), B1 (bot framework), U4 (upstream issues)"
+
+[[wave]]
+wave = "2"
+items = "S2, S2b, S3, S4, S8; U1–U3 in the cratestack repository; L4, L5, L7 (the `ConversationStore` port change and the inbox's use of it, before M2); the library batches L8–L29, which may start here and run alongside every later wave; B1b, B1c (the bot framework's follow-ups)"
+
+[[wave]]
+wave = "3"
+items = "S5a–S5e, S6, S7, S9"
+
+[[wave]]
+wave = "4"
+items = "S10 (D20 (a): the owner's yes of 2026-11-02), S11, S12; M2a–M2m"
+
+[[wave]]
+wave = "5"
+items = "S13–S16 (S16 last, gated on U1's merge); M3a–M3g; B2–B4"
+
+[[wave]]
+wave = "6"
+items = "M4; M5a–M5l"
+
+[[wave]]
+wave = "7"
+items = "S17, S18 (MongoDB)"
+
+[[wave]]
+wave = "last"
+items = "P1a–P1d, P2, P2b (payments; P1d and P2 done)"
+
+[[item]]
+id = "S1"
+done = true
+title = "Extract `meta-whatsapp-server-core`"
+rows = [112]
+after = "nothing."
+decisive = "`cmp` of `openapi/v1.json` against `main` is equal; every server test passes with only its imports changed; `cargo tree -p meta-whatsapp-server-core` shows no axum, hyper, tower, utoipa, sqlx or cratestack (`http` enters only through the library's `HttpTransport` port)."
+
+[[item]]
+id = "S2"
+done = true
+title = "The port contracts, right for any backend"
+rows = []
+after = "S1."
+decisive = "on memory and, live, on Postgres: `bind_waba` to a missing tenant answers `NoSuchTenant` (memory binds it today); an insert whose guarded binding moved is operator-only (removing memory's re-check fails it); a backend reporting the typed busy error makes the webhook path answer `503`; an `OwnedWaba` made before its WABA was attached again forgets neither the new binding nor the new token; an `OwnedNumber` or `OwnedWaba` made before its WABA was unbound and attached again, to the same tenant and to another, whose call Meta then answers `190`, leaves the new binding's numbers `connected` in both cases (conditioning the update on the tenant alone fails the first, on nothing both)."
+
+[[item]]
+id = "S2b"
+done = true
+title = "Undated events after a move, and the bind generation"
+rows = [9, 112]
+after = "S2."
+decisive = "after a move A→B, an undated `history_synced` redelivered within the window reaches no tenant; with `CurrentHolder` it reaches B; a WABA with no previous tenant still gets its history; removing the check fails the first case; the same for the security review's other undated cases (an error, an undated group update); an event of its binding's first second reaches the tenant of a first onboarding, and no tenant after a move; a `190` from a capability made before a same-tenant refresh does not mark the numbers `reconnect_required`."
+
+[[item]]
+id = "S3"
+done = true
+title = "Conformance into core"
+rows = [112]
+after = "S2."
+decisive = "removing the memory backend's re-check fails the binding invariant; removing the stream purge from `delete_tenant` fails on memory and, live, on Postgres; a `Backend` whose `kv()` returns a new store on each call fails the same-data case."
+
+[[item]]
+id = "S4"
+done = true
+title = "Composed only through the bundle"
+rows = [112]
+after = "S3."
+decisive = "a test serves the API over a `Backend` defined outside the server crate, with no edit to `serve.rs`; a doctest that builds the state from loose ports fails to compile."
+
+[[item]]
+id = "S5a"
+done = true
+title = "Admin services into core"
+rows = []
+after = "S4."
+decisive = "called with no HTTP layer, attaching a WABA another tenant holds is refused with nothing stored, subscribed or shared; the admin routes' tests pass unchanged; `openapi/v1.json` byte-identical."
+
+[[item]]
+id = "S5b"
+done = true
+title = "Idempotency and messages into core"
+rows = []
+after = "S4."
+decisive = "called with no HTTP layer, a scripted timeout reports `may_have_been_sent` and the same key replays it with no second request (M1.4's case); `openapi/v1.json` byte-identical."
+
+[[item]]
+id = "S5c"
+done = true
+title = "Numbers and templates into core"
+rows = []
+after = "S4."
+decisive = "called with no HTTP layer, tenant B's caller on A's template id is not found with zero vault reads; `openapi/v1.json` byte-identical."
+
+[[item]]
+id = "S5d"
+done = true
+title = "Media into core"
+rows = []
+after = "S4."
+decisive = "a download through the core's stream ends before its last chunk on a digest mismatch (M1b's rule, without axum); the media routes' tests pass unchanged."
+
+[[item]]
+id = "S5e"
+done = true
+title = "The webhook pipeline into core"
+rows = []
+after = "S4."
+decisive = "M1.2's routing cases run against the core pipeline with no listener; routing an unowned number's event to a tenant fails them."
+
+[[item]]
+id = "S6"
+done = true
+title = "Adapter-neutral pieces"
+rows = []
+after = "S5a, S5b, S5c, S5d, S5e."
+decisive = "two spellings of one operation's path (percent-encoded or not) replay the same key, and putting `uri.path()` back into the fingerprint fails that test; a read charged by operation id lands in the read budget whatever its HTTP method; a misspelled error code fails to compile (a `compile_fail` doctest)."
+
+[[item]]
+id = "S7"
+done = true
+title = "The crate split"
+rows = []
+after = "S6."
+decisive = "`openapi/v1.json` byte-identical; each store crate runs the core conformance suite (live for Postgres, with `META_WHATSAPP_RS_REQUIRE_LIVE=1`); the binary builds with only `api-axum` and `store-memory` enabled; live, a Postgres database migrated by `main`'s binary starts the split binary with no migration run again and no checksum error (the migration history and its lock are stable identifiers)."
+
+[[item]]
+id = "S8"
+done = true
+title = "MongoDB in the dev container and CI"
+rows = []
+after = "nothing."
+decisive = "`just test-live` with `META_WHATSAPP_RS_REQUIRE_LIVE=1` and no MongoDB URL fails; with it, a live smoke test commits a multi-document transaction."
+
+[[item]]
+id = "S9"
+done = true
+title = "An `Outbox` spike on MongoDB"
+rows = []
+after = "S3, S8."
+decisive = "the spike passes the core conformance suite's outbox cases, the cross-port invariants included, live against a replica set. If a case cannot pass, the port changes first (memory and Postgres with it, through S3's suite), and the spike passes after that change."
+
+[[item]]
+id = "U1"
+done = false
+title = "Domain errors in CrateStack"
+rows = []
+after = "nothing. The owner merges it (§ Owner touchpoints)."
+decisive = "a procedure returning a domain error answers the §5 body byte for byte; dropping the status passthrough fails it."
+
+[[item]]
+id = "U2"
+done = false
+title = "A `tls-aws-lc-rs` feature on `cratestack-sqlx`"
+rows = []
+after = "nothing. The owner merges it."
+decisive = "with the feature on, `cargo tree -e features` of a test crate shows no `ring`."
+
+[[item]]
+id = "U3"
+done = false
+title = "Relax CrateStack's `sqlx = \"=0.9.0\"` pin to `~0.9`"
+rows = []
+after = "nothing. The owner merges it."
+decisive = "a test workspace resolves a newer 0.9 patch release beside CrateStack."
+
+[[item]]
+id = "U4"
+done = false
+title = "Issues for CrateStack's model gaps"
+rows = []
+after = "nothing."
+decisive = "each issue carries a minimal `.cstack` schema and the statement our store needs that it cannot express; design §8.6 links every one of them."
+
+[[item]]
+id = "S10"
+done = true
+title = "CrateStack enters the workspace"
+rows = []
+after = "S7. The owner's yes to D20 (a) came on 2026-11-02 (BlueOak-1.0.0 allowed for `minicbor` and `minicbor-serde` only): this item adds that scoped exception to `deny.toml`, and nothing before it does."
+decisive = "`just deny` passes and fails again when the exception is removed; a live Postgres test with `sslmode=require` passes in a binary that links both providers (sqlx picks `ring` itself until U2); a test that builds a rustls client configuration from the process default after start-up passes in that binary, and panics when the install is removed."
+
+[[item]]
+id = "S11"
+done = true
+title = "The system principal, a spike"
+rows = []
+after = "S10."
+decisive = "an in-process `find_many` as the system principal returns the rows; the same call under a tenant's context returns none; removing `auth().isSystem()` from the model's `@@allow` fails the first."
+
+[[item]]
+id = "S12"
+done = true
+title = "A CrateStack upgrade cadence"
+rows = []
+after = "S10."
+decisive = "a workspace test reading `Cargo.toml` fails when a `cratestack*` requirement is not pinned to one minor, or when two CrateStack crates are pinned to different versions."
+
+[[item]]
+id = "S13"
+done = false
+title = "`meta-whatsapp-server-api-cratestack` parity"
+rows = []
+after = "S10."
+decisive = "the authorization (M1.3), error (M1.5) and idempotency (M1.4) suites run against both adapters through an enumerator over each adapter's contract; a procedure left out of the enumerator fails it."
+
+[[item]]
+id = "S14"
+done = false
+title = "`meta-whatsapp-server-store-cratestack`, the hybrid"
+rows = []
+after = "S9, S10, S11."
+decisive = "the core conformance suite passes live; a model field renamed away from our migrations' column fails the live drift test."
+
+[[item]]
+id = "S15"
+done = false
+title = "The TypeScript client from CrateStack"
+rows = []
+after = "S13."
+decisive = "editing `api.cstack` without regenerating fails the gate; a request the client builds carries `content-type: application/json`."
+
+[[item]]
+id = "S16"
+done = false
+title = "The default flip"
+rows = []
+after = "S13, S14, S15, and U1 merged by the owner."
+decisive = "`just ci` with default features; the errors suite fails if the CrateStack adapter answers an error in CrateStack's own shape; the binary built with `api-axum` still serves `openapi/v1.json` byte for byte."
+
+[[item]]
+id = "S17"
+done = true
+title = "MongoDB library adapters"
+rows = []
+after = "S8, L5."
+decisive = "both library conformance suites pass live against a replica set; removing the version check from compare-and-swap fails them."
+
+[[item]]
+id = "S18"
+done = false
+title = "`meta-whatsapp-server-store-mongodb`"
+rows = []
+after = "S9, S17, M2a–M2h."
+decisive = "the core conformance suite passes live; the service's M1–M2 acceptance tests pass on it."
+
+[[item]]
+id = "B1"
+done = true
+title = "Commands, middleware, compile-time plugins, markdown replies"
+rows = [17, 85, 86, 87, 88]
+after = "nothing."
+decisive = "removing the cooldown check fails a test; removing the banned-list guard fails a test; a middleware that does not call `next` stops the handler; a 5000-character text splits into exactly two messages at a paragraph boundary; a sender with no `wa_id` (BSUID only) is served."
+
+[[item]]
+id = "B1b"
+done = true
+title = "Subcommands and flags"
+rows = [85]
+after = "B1."
+decisive = "`/order status 42` runs the subcommand with `42` as its only argument, and `/order` alone runs the parent; a subcommand's own cooldown refuses a second run (removing its guard check fails the test); a quoted `\"--limit=5\"` stays a positional argument (removing the quote check fails the test)."
+
+[[item]]
+id = "B1c"
+done = true
+title = "Rich replies beyond text"
+rows = [17]
+after = "B1."
+decisive = "a reply of a paragraph and an image sends a text message and then an image message, in order, with the exact requests asserted; three suggestions become buttons and four a list (removing the count check fails the test); a `javascript:` image URL is never sent."
+
+[[item]]
+id = "B2"
+done = true
+title = "Paced broadcast"
+rows = [89, 92]
+after = "B1."
+decisive = "under a fake clock, 200 sends at a configured 20 a second never exceed it; a scripted timeout is never retried (removing the `may_have_been_sent` check fails the test)."
+
+[[item]]
+id = "B2a"
+done = true
+title = "Throughput upgrades, followed"
+rows = []
+after = "B2."
+decisive = "delivering the `THROUGHPUT_UPGRADE` fixture moves that number's sends from 12.5 ms to 1 ms apart on a `ManualClock`; removing the `set_rate` call fails the test."
+
+[[item]]
+id = "B2b"
+done = true
+title = "A pacer shared by replicas"
+rows = []
+after = "B2."
+decisive = "two `Pacer`s on one `MemoryKvStore` at 20 a second send 200 interleaved sends and never exceed 20 in any one-second window; replacing the compare-and-swap by a plain put fails it. The live runs on Redis and Postgres go through the store conformance suite."
+
+[[item]]
+id = "B3"
+done = true
+title = "Durable scheduling"
+rows = [90]
+after = "B1."
+decisive = "two runners on one store send a due job once (replacing the compare-and-swap by a plain put fails it); a job scheduled before a restart is sent by a new runner on the same store; a resumed broadcast job never resends a recipient recorded as sent (removing the per-recipient marker fails it); a `131049` recorded from a status webhook (the job keeps each message's id) makes a re-run within 24 hours skip that recipient and send everyone else."
+
+[[item]]
+id = "B3b"
+done = true
+title = "A `JobStore` trait"
+rows = []
+after = "B3."
+decisive = "`KvJobs` implements it, and a second, in-memory implementation passes the same job suite."
+
+[[item]]
+id = "B4"
+done = true
+title = "Retention and auto-delete"
+rows = [91]
+after = "B1, L5."
+decisive = "removing the age filter fails the test; the erased messages are gone from `messages` and `conversations` on memory and, live, on Postgres."
+
+[[item]]
+id = "L4"
+done = true
+title = "A code-less `OnboardingRequest` for `resume`"
+rows = [120]
+after = "nothing."
+decisive = "a new process resumes from stored session info alone; sending a placeholder code to Meta fails the test's request assertion."
+kind = "additive, plus one breaking type change (the public field `OnboardingRequest::code` became an `Option<SignupCode>`; before the first release, in the CHANGELOG)."
+
+[[item]]
+id = "L5"
+done = true
+title = "The `ConversationStore` port change"
+rows = [69, 91, 111, 139]
+after = "nothing."
+decisive = "new conformance cases for each part; memory and Postgres pass; a Postgres erase that leaves the message bodies fails live; the lookup case fails an adapter that finds a message of another number; an erasure through `identities` of a BSUID leaves nothing of the person's thread under their phone number, and the live sweep of every table fails when the erasure's sender clause (their group message) is removed."
+kind = "port change."
+
+[[item]]
+id = "L7"
+done = true
+title = "Window events and thread ownership in the inbox"
+rows = [119, 139]
+after = "L5."
+decisive = "after a scripted call, `Inbox::reply` sends a free-form reply it refused before; after `control_taken`, a reply is refused locally with zero requests; after a `user_id_update`, `Inbox::identities` of the new BSUID holds the previous one; each fails when its recording is removed."
+kind = "additive (on L5's port)."
+
+[[item]]
+id = "L8"
+done = true
+title = "Message and contact stores"
+rows = [69, 111]
+after = "L5."
+decisive = "every adapter passes both conformance suites; a second `append` of one id on another number returns `false` on each, as the suite says today; the synced contacts are read back from the store."
+kind = "additive (new adapters, a new feature)."
+
+[[item]]
+id = "L9"
+done = true
+title = "Phone numbers"
+rows = [66, 129, 130, 131, 132, 133, 151]
+after = "nothing."
+decisive = "exact JSON per field from `reference/whatsapp-business-phone-number/*`; dropping any one field from its body fails its test."
+kind = "additive, plus one breaking type change (`templates::HealthStatus` became the shared `client::common::HealthStatus`, its `can_send_message` typed; before the first release, in the CHANGELOG)."
+
+[[item]]
+id = "L10a"
+done = true
+title = "The parent BSUID accounts API, and the credential host allow list"
+rows = [152]
+after = "nothing."
+decisive = "the endpoint's request reaches `api.facebook.com` with the token; any other path on that host is refused before a request (removing the path restriction fails the test); the allow list's existing tests pass unchanged."
+kind = "additive (a security-sensitive change)."
+
+[[item]]
+id = "L10b"
+done = true
+title = "WABAs, accounts, billing, history"
+rows = [90, 127, 146, 147, 148]
+after = "nothing."
+decisive = "exact JSON per endpoint; a non-idempotent creation is never retried after a timeout (`RetryPolicy`); a system user token never reaches `Debug` (a sentinel test)."
+kind = "additive."
+
+[[item]]
+id = "L11a"
+done = true
+title = "Hosted Embedded Signup"
+rows = [121]
+after = "nothing."
+decisive = "a scripted `PARTNER_ADDED` leads to a token request carrying the `appsecret_proof` of the app secret (a wrong proof fails the test's request assertion), and to the same stored record the code flow writes."
+kind = "additive."
+
+[[item]]
+id = "L11b"
+done = true
+title = "Several WABAs in one signup"
+rows = [122]
+after = "nothing."
+decisive = "with the option off, a signup granting two WABAs onboards only the claimed one; with it on, both, and a failure on the second leaves the first stored and resumable."
+kind = "additive."
+
+[[item]]
+id = "L11c"
+done = true
+title = "Pre-verified numbers"
+rows = [123]
+after = "nothing."
+decisive = "exact JSON per endpoint; a pre-verified phone id is checked as digits before any request."
+kind = "additive, plus two breaking type changes before the first release (CHANGELOG): `embedded_signup::PreVerifiedPhone::ids` and `waba::NewPhoneNumber::preverified_id` take the new id type."
+
+[[item]]
+id = "L11d"
+done = true
+title = "The coexistence sync inside onboarding"
+rows = []
+after = "nothing."
+decisive = "a coexistence onboarding requests the sync exactly once; with the option off, none; an onboarding without coexistence sends none."
+kind = "additive (a new default step; `needs_coexistence_sync()` stays)."
+
+[[item]]
+id = "L11e"
+done = true
+title = "A token-expiry signal"
+rows = [6]
+after = "nothing."
+decisive = "under a fake clock, a token expiring inside the lead time is reported and one expiring after it is not; removing the comparison fails the test."
+kind = "additive."
+
+[[item]]
+id = "L12"
+done = true
+title = "Partners"
+rows = [144, 145]
+after = "nothing."
+decisive = "exact JSON per endpoint; the solution token never reaches `Debug` (a sentinel test)."
+kind = "additive."
+
+[[item]]
+id = "L13"
+done = true
+title = "Marketing"
+rows = [137, 138, 154]
+after = "nothing."
+decisive = "exact JSON per endpoint; a max-price send makes no agreement request (a transport scripted for the send alone fails on any other call). As first written it also checked the 15-entry allow-list cap locally; that test cannot hold: Meta's `marketing-messages/changelog` of 2026-10-01 removed partner allowlisting with the open beta, so there is no allow list and no cap (the local cap checked instead is the 240 country multipliers, below)."
+kind = "additive."
+
+[[item]]
+id = "L14"
+done = true
+title = "Call recording and transcription"
+rows = [135]
+after = "nothing."
+decisive = "exact JSON from those pages; a connect without the options sends neither key."
+kind = "breaking (a new field on `ConnectCall`, whose fields are public; accept's options can come as an additive method)."
+
+[[item]]
+id = "L15"
+done = true
+title = "The thread control API"
+rows = [139]
+after = "nothing."
+decisive = "exact JSON from `conversation-routing/thread-control`."
+kind = "additive."
+
+[[item]]
+id = "L15a"
+done = true
+title = "The Routing Roles API"
+rows = [139]
+after = "L15."
+decisive = "exact response JSON from `conversation-routing/routing-roles` (both examples, the empty `roles` among them)."
+kind = "additive."
+
+[[item]]
+id = "L16a"
+done = true
+title = "The Messaging Account a send bills"
+rows = [140]
+after = "nothing."
+decisive = "the page's request example, with the docs' sample ids, as exact JSON on `/{phone_number_id}/messages`; a message without the option sends neither key; an id that is not digits never reaches the transport."
+kind = "breaking (a new field on `OutboundMessage`, whose fields are public; built with its constructors, nothing changes)."
+
+[[item]]
+id = "L16b"
+done = false
+title = "WhatsApp accounts (WAAC) and Messaging Accounts as their own objects"
+rows = [140]
+after = "nothing; the reference must exist first (phase 2, H1 2027)."
+decisive = "exact JSON from the published reference; a `whatsapp_account` webhook parses into its event, and one with an unknown shape into `Unknown { raw }`."
+kind = "additive (a new id type, new calls, a new webhook field parsed into its own event, `Unknown` until then)."
+
+[[item]]
+id = "L17"
+done = true
+title = "Catalog and product reads"
+rows = [103]
+after = "nothing."
+decisive = "a paged product list follows its cursors to the end with no repeat."
+kind = "additive."
+
+[[item]]
+id = "L18"
+done = true
+title = "A typed Flow JSON builder"
+rows = [63]
+after = "nothing."
+decisive = "every Flow JSON example in `flows/guides/flowjson` round-trips through the builder byte for byte (as JSON values)."
+kind = "additive."
+
+[[item]]
+id = "L19"
+done = true
+title = "Media conversion"
+rows = [48]
+after = "nothing."
+decisive = "a WAV input comes out as Ogg with Opus that `Media::upload`'s type check accepts; a missing `ffmpeg` is a typed error, not a panic."
+kind = "additive."
+
+[[item]]
+id = "L19b"
+done = true
+title = "Stickers and image resizing"
+rows = [48]
+after = "L19."
+decisive = "a PNG comes out as a static WebP (its `RIFF`/`WEBP` header read apart from the converter) within 100 KB that `Media::upload`'s type check accepts as a sticker, and a JPEG over 5 MB comes out under it, both against a real converter in CI; a GIF or a crafted file off the format list is a `ConversionError::InputRejected`."
+kind = "additive."
+
+[[item]]
+id = "L19c"
+done = true
+title = "Animated stickers"
+rows = [48]
+after = "L19b."
+decisive = "an animated GIF comes out as a WebP whose `VP8X` header has the animation flag and whose `ANIM` and `ANMF` chunks are read apart from the converter, within 500 KB, which `Media::upload`'s type check accepts as a sticker, against a real converter in CI; an animation over the frame bound is refused, and removing that bound fails a test."
+kind = "additive."
+
+[[item]]
+id = "L20a"
+done = true
+title = "One catch-all shape for open enums"
+rows = []
+after = "nothing."
+decisive = "an unknown value round-trips unchanged through deserialize and serialize for every open enum; a unit `Unknown` left anywhere fails it."
+kind = "breaking, before the first release."
+
+[[item]]
+id = "L20b"
+done = true
+title = "The `#[non_exhaustive]` rule"
+rows = []
+after = "L20a."
+decisive = "a source scan over the crates fails on a response or webhook struct, or an open enum, without the attribute; removing it from one type fails the scan."
+kind = "breaking, before the first release."
+
+[[item]]
+id = "L20c"
+done = true
+title = "Ids checked against their documented shape"
+rows = []
+after = "nothing."
+decisive = "a numeric id holding `/` is refused before any request; a group id holding `/` stays one percent-encoded segment."
+kind = "breaking (an id of the wrong shape is refused)."
+
+[[item]]
+id = "L20d"
+done = true
+title = "A check for a blank verify token"
+rows = []
+after = "nothing."
+decisive = "the check reports a handler built with a blank verify token and passes one built with a real token."
+kind = "additive (the builder stays infallible)."
+
+[[item]]
+id = "L20e"
+done = true
+title = "Product-card carousel templates: two cards at creation"
+rows = [51, 99]
+after = "nothing."
+decisive = "a product-card carousel with three cards is refused before any request; a media-card carousel with three is created; a send with 10 cards is accepted."
+kind = "breaking (creating one with 3–10 cards is refused)."
+
+[[item]]
+id = "L21a"
+done = true
+title = "Dead-lettering a permanently failing event"
+rows = [8]
+after = "L5."
+decisive = "a batch with one permanently failing event delivers the others and dead-letters that one (removing the dead-letter write makes the handler answer 500 again, and the test fails); the facade-level erasure of the contact removes their dead-lettered events (removing the dead-letter store's `erase` from it fails the test)."
+kind = "additive."
+
+[[item]]
+id = "L21b"
+done = true
+title = "Live events shared, not cloned"
+rows = [10]
+after = "nothing."
+decisive = "ten subscribers share one allocation per event (`Arc::ptr_eq` across them); reverting to a clone per subscriber fails it."
+kind = "breaking (their types change)."
+
+[[item]]
+id = "L21c"
+done = true
+title = "`rediss://`"
+rows = []
+after = "nothing."
+decisive = "live, with a TLS Redis in the test Compose and `META_WHATSAPP_RS_REQUIRE_LIVE=1`, a `rediss://` store connects in a binary linking both `ring` and aws-lc-rs with no process default installed (the case that panics today); handing the connection the process default instead makes that test panic."
+kind = "additive."
+
+[[item]]
+id = "L22a"
+done = true
+title = "`llms.txt` and a `doctor`"
+rows = [117]
+after = "nothing."
+decisive = "`doctor` reports each scripted misconfiguration by name and exits non-zero; `llms.txt` links only files that exist (a test reads it)."
+kind = "additive."
+
+[[item]]
+id = "L22b"
+done = true
+title = "A docs MCP server"
+rows = [117]
+after = "L22a."
+decisive = "a scripted MCP client lists the tools, searches `Idempotency-Key` and gets the server guide's section; a missing page is an MCP error, not a panic."
+kind = "additive."
+
+[[item]]
+id = "L23"
+done = false
+title = "Template groups and archiving"
+rows = [153]
+after = "nothing."
+decisive = "exact JSON; a group id is checked as digits before any request."
+kind = "additive."
+
+[[item]]
+id = "L24"
+done = true
+title = "App deep links on template URL buttons"
+rows = [155]
+after = "nothing."
+decisive = "the page's request example round-trips byte for byte (as JSON values); dropping the field makes the service's lost-key check refuse it again."
+kind = "breaking (a new field on `Button::Url`)."
+
+[[item]]
+id = "L25"
+done = false
+title = "The launch option shape, checked in Meta's Integration Helper"
+rows = []
+after = "nothing."
+decisive = "the pre-fill test's expected JSON is the helper's output, recorded with its date; a serializer that departs from it fails the test."
+kind = "additive if the shape holds; breaking if it changes."
+
+[[item]]
+id = "L26"
+done = true
+title = "Number settings left"
+rows = [156]
+after = "L9."
+decisive = "exact JSON per field from the schemas; dropping any one field from its body fails its test; reading the settings parses a `payload_encryption` answer carrying every field of the response schema."
+kind = "additive, but for one field: `PhoneNumberSettings`'s `payload_encryption`, raw JSON until now, is typed."
+
+[[item]]
+id = "L27"
+done = true
+title = "Group error codes"
+rows = []
+after = "nothing."
+decisive = "each code of Meta's page classifies as its own kind; the service's `every_error_kind_maps_to_a_documented_code_and_status` still passes with the new kinds; a group route's refusal answers the kind and none of Meta's text (the participant it may quote)."
+kind = "additive (new `ErrorKind` variants; `ErrorKind::ALL` and the service's error table gain rows, which is a v1 addition to the codes a route may answer)."
+
+[[item]]
+id = "L28"
+done = true
+title = "Calling error codes"
+rows = []
+after = "nothing."
+decisive = "each code of Meta's page classifies as its own kind (or an existing one where it fits), as L27's `the_group_error_codes_classify_as_their_pages_say`; the service's `every_error_kind_maps_to_a_documented_code_and_status` still passes; a calling route's refusal answers the kind and none of Meta's text (it may quote an SDP line); the calling routes' guide and skill name the new codes in place of \"`502 unknown` with Meta's code\"."
+kind = "additive (new `ErrorKind` variants; `ErrorKind::ALL` and the service's error table gain rows, which is a v1 addition to the codes a route may answer)."
+
+[[item]]
+id = "L29"
+done = true
+title = "The Messaging Account on the calling actions"
+rows = [140]
+after = "nothing."
+decisive = "the page's `connect` request example as exact JSON; an id that is not digits never reaches the transport; no option, no key."
+kind = "additive (an option on the calling calls, as L16a's `OutboundMessage::messaging_account_id`)."
+
+[[item]]
+id = "M2a"
+done = true
+title = "Inbox routes"
+rows = [91, 111, 119]
+after = "S2b, S7, L5, L7."
+decisive = "M2.1; removing the binding-epoch filter shows a moved number's history to its new tenant, and a test fails; with a retention set, housekeeping purges an inbox message older than it (removing the `apply_retention` call fails the test)."
+
+[[item]]
+id = "M2b"
+done = true
+title = "Live updates"
+rows = [10]
+after = "S7."
+decisive = "M2.2, M2.3, M2.5."
+
+[[item]]
+id = "M2c"
+done = true
+title = "Webhooks out"
+rows = [10]
+after = "M2b."
+decisive = "M2.4."
+
+[[item]]
+id = "M2d"
+done = true
+title = "The reviewed event types"
+rows = [84, 137, 139]
+after = "S7, L7."
+decisive = "M2.6; taking one of the three types out of `TENANT_EVENT_TYPES` fails it."
+
+[[item]]
+id = "M2e"
+done = true
+title = "Received media"
+rows = [45]
+after = "S7."
+decisive = "another tenant's received media id is `404` with zero requests (removing the \"recorded on this tenant's number\" lookup fails it); the live check's result is recorded in OPEN_QUESTIONS #43."
+
+[[item]]
+id = "M2f"
+done = true
+title = "Erasure in the service"
+rows = [91]
+after = "M2a."
+decisive = "after the route, no row of the inbox tables nor of `wa_server_events` mentions the customer (a sweep of every table, as the library's live test does), and removing the outbox clause fails it; the journal and the audit event hold no identity in clear; a tenant's key cannot erase on another tenant's number."
+kind = "additive (a new route; an expand-only column)."
+
+[[item]]
+id = "M2g"
+done = true
+title = "The inbox's other routes"
+rows = [111]
+after = "M2a."
+decisive = "a message of the number's previous holder is `404` by id to the new holder (removing the epoch from the lookup fails it); after the read route, `unread` is 0 and Meta got one read receipt for the latest inbound message only with `notify_customer`."
+
+[[item]]
+id = "M2h"
+done = true
+title = "A number's own move record"
+rows = [111]
+after = "M2a."
+decisive = "a number dropped by tenant A's WABA and listed by tenant B's WABA, bound long before, shows B none of A's history; removing the number's record from the cut fails it, on memory and live on Postgres."
+kind = "port change (`RecordStore`, an additive migration)."
+
+[[item]]
+id = "M2i"
+done = true
+title = "Re-sealing the webhook secrets"
+rows = []
+after = "M2c."
+decisive = "after the walk, with the new key alone configured, every endpoint's next delivery verifies with the secret its creation or rotation showed; a rotation landing between the walk's read and write is not overwritten; skipping the write fails it."
+
+[[item]]
+id = "M2j"
+done = true
+title = "A connection pool for webhooks out"
+rows = []
+after = "M2c."
+decisive = "two attempts to one endpoint within the idle time make one TCP connection; when the lookup answers another address, the attempt opens a connection to it, never the pooled one; a pooled connection to an address the list no longer admits is never used."
+
+[[item]]
+id = "M2k"
+done = true
+title = "The pending webhooks-out metric"
+rows = []
+after = "M2c."
+decisive = "the gauge rises with the deliveries a silent receiver holds and falls to 0 once they are delivered; no label names an endpoint id or a URL."
+
+[[item]]
+id = "M2l"
+done = true
+title = "An id-only outbox read for the fan-out"
+rows = []
+after = "M2c."
+decisive = "a fan-out over 100 events of 256 KiB each reads none of their data (a counting outbox asserts it), and the conformance suite's fan-out cases pass on every backend."
+
+[[item]]
+id = "M2m"
+done = true
+title = "`tenants` on a platform key's webhook endpoint"
+rows = []
+after = "M2c."
+decisive = "a platform key's endpoint naming tenants A and B receives A's and B's events and none of C's; `tenants` from a tenant key is `422`; dropping the tenant filter from its fan-out fails it."
+
+[[item]]
+id = "M3a"
+done = true
+title = "Embedded Signup routes"
+rows = [120, 142]
+after = "S7, L4."
+decisive = "M3.1–M3.4."
+
+[[item]]
+id = "M3b"
+done = false
+title = "Coexistence"
+rows = [69, 124]
+after = "M3a, L8, L11d."
+decisive = "a coexistence onboarding over HTTP starts the sync exactly once, and a second onboarding of the number does not; another tenant's key reads none of the synced contacts (`404`)."
+
+[[item]]
+id = "M3c"
+done = true
+title = "OTP and authentication templates"
+rows = [98]
+after = "S7."
+decisive = "M3.5."
+
+[[item]]
+id = "M3g"
+done = false
+title = "Zero-tap templates and template previews"
+rows = [98]
+after = "M3c."
+decisive = "with the deployment's setting off, a zero-tap creation makes no request to Meta; on, one request and one audit event; a preview answers Meta's documented example."
+
+[[item]]
+id = "M3d"
+done = true
+title = "Registration and the PIN"
+rows = [108, 128]
+after = "S7."
+decisive = "a sentinel PIN is found in no stored row and no log capture after a registration (storing it anywhere fails the test)."
+
+[[item]]
+id = "M3e"
+done = true
+title = "The token-expiry event"
+rows = [6]
+after = "M3a, L11e."
+decisive = "a token inside the lead time yields one event for its tenant and none for another; the metric counts it."
+
+[[item]]
+id = "M3f"
+done = true
+title = "Hosted signup, several WABAs, pre-verified numbers"
+rows = [121, 122, 123]
+after = "M3a, L11a, L11b, L11c."
+decisive = "M1.3's table covers the new routes; with the multi-WABA option on, a signup granting two WABAs binds both to the tenant, and with it off, one."
+
+[[item]]
+id = "M4"
+done = false
+title = "Packaging"
+rows = [115, 118]
+after = "M2c and S15 (D20 (a) decided by the owner on 2026-11-02: yes)."
+decisive = "M4.1–M4.3; the image's contents list matches the image (an extra binary fails it)."
+
+[[item]]
+id = "M5a"
+done = true
+title = "The send union's other types"
+rows = [22, 29, 37, 51, 53, 56, 57, 59, 60, 104]
+after = "S7."
+decisive = "M5.1, M5.2; each type's documented example is sent byte for byte; one left out of the send union fails its test."
+
+[[item]]
+id = "M5b"
+done = true
+title = "Templates"
+rows = [95, 96, 99, 100, 101, 153]
+after = "S7, L23."
+decisive = "M5.1, M5.2; creating each kind of row 99 from Meta's example passes with no key dropped."
+
+[[item]]
+id = "M5c1"
+done = true
+title = "Media: resumable upload and conversion"
+rows = [47, 48]
+after = "S7, L19."
+decisive = "M5.1, M5.2; with no converter configured, an upload that needs conversion is refused as today, with zero requests."
+
+[[item]]
+id = "M5c2"
+done = true
+title = "Profile and display name"
+rows = [64, 65]
+after = "M5c1."
+decisive = "M5.1, M5.2."
+
+[[item]]
+id = "M5c3"
+done = true
+title = "Number settings"
+rows = [66, 109, 128, 129, 130, 131, 132, 133, 151, 156]
+after = "S7, L9."
+decisive = "M5.1, M5.2; `GET /v1/numbers/{pn}` reports the messaging limit tier (dropping it from the fields Meta is asked for fails the test)."
+
+[[item]]
+id = "M5c4"
+done = false
+title = "WABAs and accounts"
+rows = [126, 127, 140, 148, 152]
+after = "S7, L10a, L10b, L16b."
+decisive = "M5.1, M5.2."
+
+[[item]]
+id = "M5c5"
+done = false
+title = "Messaging Accounts in the service"
+rows = [140]
+after = "S7, L16a."
+decisive = "every send route's body carries the binding's id (the setting off: none); after a same-tenant attach of a second WABA holding the number, the sends name the second; another tenant's attach of it stays `409 waba_owned_by_another_tenant`; a send body naming `messaging_account_id` itself stays refused."
+
+[[item]]
+id = "M5c6"
+done = false
+title = "Number settings: what M5c3 left"
+rows = [133, 156]
+after = "M5c3."
+decisive = "M5.1, M5.2; the override's destination refused as a webhook endpoint's is; a WABA of another tenant's health status is `404`, nothing asked of Meta."
+
+[[item]]
+id = "M5d"
+done = true
+title = "Flows"
+rows = [61, 62, 66]
+after = "S7."
+decisive = "M5.1, M5.2; the data endpoint answers a request sealed with Meta's example key, and refuses a bad signature."
+
+[[item]]
+id = "M5d2"
+done = false
+title = "Flows: the app over HTTP, a key per tenant, the rest of the API"
+rows = [61, 62]
+after = "M5d."
+decisive = "M5.1, M5.2; a data exchange reaches the tenant's callback with the decrypted request and its answer is sealed with the request's key; with no callback configured it is `503` as in M5d; the callback's destination is refused as a webhook endpoint's is."
+
+[[item]]
+id = "M5e"
+done = true
+title = "Calling"
+rows = [74, 75, 107, 134, 135]
+after = "S7, L14."
+decisive = "M5.1, M5.2."
+
+[[item]]
+id = "M5e2"
+done = true
+title = "What M5e did not route"
+rows = []
+after = "M5e."
+decisive = "M5.1, M5.2 for each; a SIP password never reaches a log or an audit event."
+
+[[item]]
+id = "M5f"
+done = true
+title = "Groups"
+rows = [76, 77, 79, 81, 107]
+after = "S7."
+decisive = "M5.1, M5.2; a group id not in the number's groups is `404` with zero vault reads."
+
+[[item]]
+id = "M5f2"
+done = true
+title = "Group pictures"
+rows = [76]
+after = "M5f."
+decisive = "M5.1, M5.2; a file that is not a JPEG of at most 5 MiB is refused with no request."
+
+[[item]]
+id = "M5f3"
+done = true
+title = "Purging the group records"
+rows = []
+after = "M5f."
+decisive = "after a tenant's deletion and after an unbind, no key of the namespace names the number; a number's records of another number are untouched."
+
+[[item]]
+id = "M5g"
+done = true
+title = "Commerce, QR codes, analytics, block users"
+rows = [71, 102, 103, 106, 107]
+after = "S7, L17."
+decisive = "M5.1, M5.2."
+
+[[item]]
+id = "M5g2"
+done = true
+title = "What M5g did not route"
+rows = [103, 107]
+after = "M5g."
+decisive = "M5.1, M5.2 for each. A set or a product that Meta's pages show no way to tie to the WABA's own catalog stays unrouted: it lands only with a check whose deletion fails a test (a product set of another WABA's catalog is `404`, with only the check's requests sent). The products edge's `filter` is Meta's documented JSON, parsed and bounded before any request, never written into the query unparsed; a malformed one is `422` with zero requests. Template group analytics: a group id not among the WABA's own groups (D118's read) is `404` with the analytics not asked for, its range bounded as D145's. Each of the two switches is an audited change by the caller (names pending), under an `Idempotency-Key`, answering no text of Meta's, and refused to a key without the `analytics` scope."
+
+[[item]]
+id = "M5h"
+done = true
+title = "Marketing Messages API and CTWA"
+rows = [136, 137, 138, 154]
+after = "S7, L13."
+decisive = "M5.1–M5.3: with the setting off, the agreement route answers without a request to Meta; with it on, one request and one audit event naming the admin key; no other route sends the agreement."
+
+[[item]]
+id = "M5h2"
+done = true
+title = "What M5h did not route"
+rows = [136, 137, 154]
+after = "M5h."
+decisive = "every route that takes a business id or a token in its body is an admin route whose body and answer hold no signer (a test plants one and finds it in no line), refused with nothing sent when the setting is off if it acts for a business; no other route calls it."
+
+[[item]]
+id = "M5h3"
+done = false
+title = "A GIF header's send-time parameter"
+rows = [154]
+after = "M5h2."
+decisive = "a page of Meta's shows the parameter; the library types it and a test sends the page's example; the service's template and marketing sends pass it; row 154 is done on both sides."
+
+[[item]]
+id = "M5i"
+done = false
+title = "In-App Signup"
+rows = [125]
+after = "S7."
+decisive = "M5.1–M5.3: with the setting off, a signup that would accept the terms is refused with zero requests; with it on, the acceptance is audited; no request carries the acceptance unless the caller asked for it."
+
+[[item]]
+id = "M5j"
+done = true
+title = "Partner APIs"
+rows = [143, 144, 145, 146, 147]
+after = "S7, L10b, L12."
+decisive = "M5.1, M5.2; with `WA_SERVER_LEGAL_ACTS` off, each of the seven legal or irreversible acts is `403 feature_not_available` and nothing is asked of Meta; the operator's routes follow the authorization order."
+
+[[item]]
+id = "M5j2"
+done = true
+title = "Idempotency on the operator's creating POSTs"
+rows = []
+after = "M5j."
+decisive = "the same `Idempotency-Key` and body on a business verification submission, after a `504`, is one request to Meta (a submission is capped at three per customer, so a client's retry can burn one); a different body with the key is `idempotency_key_reused`. Starts with the verification submission and the solution creation."
+
+[[item]]
+id = "M5j3"
+done = true
+title = "Idempotency on the hosted claim and the pool's `request-code`"
+rows = []
+after = "M5j2."
+decisive = "the same `Idempotency-Key` and body on the pool's `request-code`, after a `504`, is one request to Meta (a second code is a second message); a different body with the key is `idempotency_key_reused`. Through `Grant::idempotent_admin`, with a `Fingerprint` of its own for each route."
+
+[[item]]
+id = "M5k"
+done = false
+title = "The bot and broadcast APIs"
+rows = [17, 85, 86, 87, 89, 90, 91, 92]
+after = "B1, B2, B2b (the replicas' shared budget), B3, B4."
+decisive = "M5.1, M5.2; a broadcast over HTTP never exceeds its tenant's configured rate under a fake clock."
+
+[[item]]
+id = "M5l"
+done = true
+title = "Conversation routing"
+rows = [139]
+after = "S7, L15."
+decisive = "M5.1, M5.2."
+
+[[item]]
+id = "M5l2"
+done = true
+title = "Recording the service's own thread actions"
+rows = [139]
+after = "M5l."
+decisive = "after a successful pass, a free-form reply to that user is `409 thread_owned_elsewhere` with no request to Meta; after a release it is let through to Meta's window check; a pass for a user named by a phone number that the inbox has linked to a BSUID is recorded under the conversation the inbox sink would record a handover under. Needs the sink's key resolution (`follow_phone`) shared with the service, or a library method that takes the user as `Recipient`."
+
+[[item]]
+id = "P1a"
+done = true
+title = "India: the order messages, the lookup, refunds and onboarding"
+rows = [38, 141]
+after = "nothing."
+decisive = "exact JSON, both ways, from `payments/payments-in/upi-intent/dynamic-vpa`, `payments-in/payment-links`, `payments-in/pg`, `payments-in/upi-intent` and `payments-in/onboarding-apis`; a refund, a configuration's creation and an OAuth link are never replayed after a timeout."
+kind = "additive."
+
+[[item]]
+id = "P1b"
+done = true
+title = "Brazil"
+rows = [38, 141]
+after = "P1a."
+decisive = "exact JSON from `payments/payments-br/*`; a `BRL` order checked by Brazil's rules, an `INR` one by India's."
+kind = "additive."
+
+[[item]]
+id = "P1c"
+done = true
+title = "The payment template buttons and the payment webhooks"
+rows = [38, 141]
+after = "P1a, P1b."
+decisive = "the payments pages' webhook examples join the conformance sweep (their manifest status moves from `OutOfScope` to `Typed`), with new event data snapshots only (no changed one); exact JSON of the template pages' examples."
+kind = "additive."
+
+[[item]]
+id = "P1d"
+done = true
+title = "India's checkout button templates"
+rows = [141]
+after = "P1c."
+decisive = "exact JSON of the checkout button page's creation and send examples; each endpoint sample request decrypted and answered with its sample response through the Flows endpoint's crypto; the two third-party validation payloads of `pg` as exact JSON."
+kind = "additive."
+
+[[item]]
+id = "P2"
+done = true
+title = "Payment routes in the service"
+rows = [38, 141]
+after = "P1a, P1b, P1c."
+decisive = "M1.3 over the new routes; an order-details send carries the tenant's token."
+
+[[item]]
+id = "P2b"
+done = false
+title = "The checkout endpoint's link in the service"
+rows = [141]
+after = "P1d, P2."
+decisive = "M1.3 over the new route; the link (`PaymentConfigurations::link_data_endpoint`) carries the tenant's token and Meta's body, `{\"data_endpoint_url\": …}`, exactly; a URL the library refuses is `422` before any request."
+kind = "additive."

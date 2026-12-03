@@ -2644,7 +2644,7 @@ fn the_checks_reject_known_bad_input() {
     assert!(
         link_problem(
             &file,
-            &format!("{GITHUB}blob/main/OPEN_QUESTIONS.md#webhooks")
+            &format!("{GITHUB}blob/main/docs/open-questions/webhooks.md#webhooks")
         )
         .is_none()
     );

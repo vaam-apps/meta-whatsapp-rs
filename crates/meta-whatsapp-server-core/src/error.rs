@@ -763,18 +763,18 @@ mod tests {
         }
     }
 
-    /// docs/design/server.md, section 5.2, read from the document itself:
+    /// docs/guides/server/error-model.md, section 5.2, read from the page itself:
     /// every code of its table with the status of its row. Parenthesized
     /// remarks are not codes; a row of several statuses (`404, 410, 413`)
     /// gives each its `;`-separated group of codes. (The service's
     /// `tests/errors.rs` reads it the same way, for its own tests.)
     fn design() -> std::collections::HashMap<String, u16> {
-        let doc = include_str!("../../../docs/design/server.md");
+        let doc = include_str!("../../../docs/guides/server/error-model.md");
         let section = doc
             .split("### 5.2 Codes and statuses")
             .nth(1)
             .and_then(|rest| rest.split("\n### ").next())
-            .expect("section 5.2 of docs/design/server.md");
+            .expect("section 5.2 of docs/guides/server/error-model.md");
         let mut map = std::collections::HashMap::new();
         let rows = section
             .lines()
