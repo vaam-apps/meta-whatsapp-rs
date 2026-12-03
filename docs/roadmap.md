@@ -1,18 +1,21 @@
 # Roadmap
 
-What is left before meta-whatsapp-rs reaches parity as the owner defined
-it on 2026-09-26: Meta's Cloud API, plus Zaileys' framework features
-([parity.md](parity.md)). This page lists the open items. Every item, done
-or open, with its waves, its decisive test and the parity rows it cites, is
-data in [docs/data/roadmap.toml](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/data/roadmap.toml), which the docs tests
-read. The history of what landed, item by item, is in the roadmap as it was
-at commit `74a41ab`:
+This page lists the items that stand between meta-whatsapp-rs and parity.
+The owner defined parity on 2026-09-26: Meta's Cloud API, plus Zaileys'
+framework features ([parity.md](parity.md)).
+
+[docs/data/roadmap.toml](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/data/roadmap.toml)
+holds every item, done or open. For each, it gives the waves, the decisive
+test and the parity rows the item cites. The docs tests read that file.
+The roadmap as it was at commit `74a41ab` tells what landed, item by item:
 [docs/roadmap.md at 74a41ab](https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/roadmap.md).
 
-Each item is one pull request. It is done when its decisive test holds,
-`just ci` exits 0 on its final head, and it has updated its rows in
-[parity.md](parity.md), [categories.md](categories.md) and
-[coverage.md](coverage.md), and `done = true` in the data file.
+Each item is one pull request. The pull request:
+
+- makes the item's decisive test hold, and `just ci` exit 0 on its final head;
+- updates the item's rows in [parity.md](parity.md),
+  [categories.md](categories.md) and [coverage.md](coverage.md);
+- sets `done = true` in the data file and drops the item from this page.
 
 ## CrateStack, upstream (U)
 

@@ -92,10 +92,10 @@ A public API change is not done until these agree with it:
 
 - rustdoc (every public item; module docs name the Meta pages implemented),
 - `docs/architecture.md` and `docs/coverage.md`,
-- `docs/parity.md`: the capability's row, updated in the same PR (and its
-  category in `docs/categories.md` when that moves, and its item marked
-  `done = true` in `docs/data/roadmap.toml`, and dropped from
-  `docs/roadmap.md`); `crates/meta-whatsapp-rs/tests/docs_tables.rs`
+- `docs/parity.md`: the capability's row, updated in the same PR. Its
+  category in `docs/categories.md` moves with it when it moves. The PR
+  sets its item's `done = true` in `docs/data/roadmap.toml` and drops it
+  from `docs/roadmap.md`. `crates/meta-whatsapp-rs/tests/docs_tables.rs`
   checks that the tables agree with each other and that the symbols
   they cite exist, not that they are true,
 - the consumer skills in `skills/` (they instruct other repos' coding

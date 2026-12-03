@@ -1,7 +1,7 @@
 # Design: the service
 
 The design of `meta-whatsapp-server` left this repository on 2026-12-03,
-by the owner's decision of that day: the repository keeps short pages on
+by the owner's decision of that day. The repository keeps short pages on
 how each part works. Read the full design, with its decisions (D1 onwards)
 and its delivery plan, as it was at commit `74a41ab`:
 [docs/design/server.md at 74a41ab](https://github.com/vaam-apps/meta-whatsapp-rs/blob/74a41ab/docs/design/server.md).

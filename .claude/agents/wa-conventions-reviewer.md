@@ -31,9 +31,9 @@ Review the change as a maintainer who has to live with its public API.
   `deny.toml`, no second version of an existing crate without reason.
 - Docs parity: `docs/coverage.md`, `docs/parity.md` (the capability's
   row, with the symbol that does it) and `docs/categories.md` (its
-  category) match reality, and the change's item in
-  `docs/data/roadmap.toml` is marked done or updated (and `docs/roadmap.md`
-  lists only the open ones); `crates/meta-whatsapp-rs/tests/docs_tables.rs`
+  category) match reality. The change sets its item's `done` in
+  `docs/data/roadmap.toml`, or updates the item, and `docs/roadmap.md`
+  lists only the open ones. `crates/meta-whatsapp-rs/tests/docs_tables.rs`
   checks their counts and cross-references, not their truth. Rustdoc
   names the Meta pages; consumer skills in `skills/` describe the code
   as it is.

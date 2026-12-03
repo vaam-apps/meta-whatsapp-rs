@@ -2,7 +2,7 @@
 
 Part of [Run the service: meta-whatsapp-server](../server.md). This is
 section 5 of the service's design, word for word. The service's tests read
-the table of section 5.2: a code added to the service is added there too.
+the table of section 5.2: when you add a code to the service, add it there too.
 
 ## 5. Error model
 
