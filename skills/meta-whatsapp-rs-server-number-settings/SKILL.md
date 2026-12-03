@@ -7,7 +7,7 @@ description: "Managing a business number's settings through meta-whatsapp-server
 
 > **Verified against meta-whatsapp-rs 580585f006a10e12060844044e84fd8d7fcfe513 (2026-11-08).** On another revision, trust the service's `/v1/openapi.json` over this page.
 
-Reference code: [examples/number-settings.ts](examples/number-settings.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#number-settings).
+Reference code: [examples/number-settings.ts](examples/number-settings.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/number-settings.md#number-settings).
 
 ## When to use
 

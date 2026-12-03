@@ -7,7 +7,7 @@ description: "Managing a business number's WhatsApp groups through meta-whatsapp
 
 > **Verified against meta-whatsapp-rs 7a43c78d92c3397551617c54bc9a272d993b92c9 (2026-11-06).** On another revision, trust the service's `/v1/openapi.json` over this page.
 
-Reference code: [examples/groups.ts](examples/groups.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#groups).
+Reference code: [examples/groups.ts](examples/groups.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/groups.md#groups).
 
 ## When to use
 

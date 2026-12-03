@@ -156,7 +156,7 @@ client.marketing(phone_number_id).send(&to, &offer, &MarketingOptions::new()).aw
   `.callback_data(format!("order:{id}"))` to find them again in status
   webhooks. Documents (invoices) are in [documents.md](documents.md).
 - Send a campaign with the bot crate's paced broadcast (`Broadcast`,
-  feature `bot`; [bots.md](bots.md#9-paced-broadcasts)): it paces each
+  feature `bot`; [bots.md](bots/broadcasts.md#9-paced-broadcasts)): it paces each
   number under Meta's throughput, sends each person once, stops on a
   refusal that holds for everyone (a paused template, when everyone gets
   the same message: `BroadcastBuilder::content`), and resends only what
@@ -240,9 +240,9 @@ client.commerce(phone_number_id).set_cart_enabled(true).await?;
 ## Not handled
 
 Consent registry, recurring campaign schedules (pacing is the bot
-crate's paced broadcast, [bots.md](bots.md#9-paced-broadcasts); a
+crate's paced broadcast, [bots.md](bots/broadcasts.md#9-paced-broadcasts); a
 campaign sent at a time, surviving a restart, is a job,
-[bots.md](bots.md#10-scheduled-and-durable-jobs)), audience
+[bots.md](bots/jobs.md#10-scheduled-and-durable-jobs)), audience
 segmentation, catalog inventory management, and conversion tracking
 through Meta's Conversions API. Payments are typed, not handled for you:
 India's and Brazil's order messages and payment templates, India's

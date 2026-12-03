@@ -9,7 +9,7 @@ description: "Receiving WhatsApp events through meta-whatsapp-server, the meta-w
 
 Reference code: [examples/events.ts](examples/events.ts) (polling), [examples/stream.ts](examples/stream.ts)
 (live) and [examples/webhooks.ts](examples/webhooks.ts) (pushed), type-checked against the service's OpenAPI document. Operators' guide:
-[docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#receiving-metas-webhooks).
+[docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/webhooks-in.md#receiving-metas-webhooks).
 
 ## When to use
 

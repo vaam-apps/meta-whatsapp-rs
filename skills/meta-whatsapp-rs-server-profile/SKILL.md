@@ -7,7 +7,7 @@ description: "Setting a business number's profile picture and changing its displ
 
 > **Verified against meta-whatsapp-rs 26bee03976b8a499f0fb1752d4158c7f30b47376 (2026-11-05).** On another revision, trust the service's `/v1/openapi.json` over this page.
 
-Reference code: [examples/profile.ts](examples/profile.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#profile-picture-and-display-name).
+Reference code: [examples/profile.ts](examples/profile.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/registration-and-profile.md#profile-picture-and-display-name).
 
 ## When to use
 

@@ -83,7 +83,7 @@ From [`embedded_signup.rs`](crates/meta-whatsapp-rs/examples/embedded_signup.rs)
 server with the Facebook JavaScript SDK page. It is a **Tech Provider**
 server (each merchant adds a payment method); a Solution Partner, whose
 credit line pays, onboards with `onboard_with_approval` instead: see
-[Solution Partner mode](docs/guides/embedded-signup.md#solution-partner-mode).
+[Solution Partner mode](docs/guides/embedded-signup/solution-partner.md#solution-partner-mode).
 When a merchant starts, bind the attempt to them and give the page the
 `FB.login` options:
 
