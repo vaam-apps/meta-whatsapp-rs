@@ -73,7 +73,7 @@ Two pieces, both in the skill's example: an `Outbound` that sends through
 `Inbox::send` (which checks the 24-hour window and, under Conversation
 Routing, who owns the thread: while another app does, a free-form reply
 is refused with `ErrorKind::ThreadOwnedElsewhere`, see
-[cms-inbox.md](../cms-inbox.md#conversation-routing-who-owns-the-thread);
+[cms-inbox.md](../cms-inbox/routing.md#conversation-routing-who-owns-the-thread);
 and records the sent message), and a sink that records each event in the
 inbox before the bot handles it.
 

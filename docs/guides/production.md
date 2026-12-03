@@ -423,7 +423,7 @@ notification queue on top must be idempotent itself: tag each message with
   (`PhoneNumber::delete_contact_book_entry` for each BSUID, the others
   skipped with `UserId::is_bsuid`), an
   erasure journal, and a second erasure after 7 days
-  ([cms-inbox.md](cms-inbox.md#8-erasing-a-customer-and-retention)).
+  ([cms-inbox.md](cms-inbox/erasure.md#8-erasing-a-customer-and-retention)).
 - [OPEN_QUESTIONS.md](../../OPEN_QUESTIONS.md) read: its defaults (OTP
   issue limit, PIN policy, no token refresh) were decided on 2026-09-26,
   and some decisions are not built yet (Redis TLS). Dead letters for
@@ -441,7 +441,7 @@ notification queue on top must be idempotent itself: tag each message with
   - 6d50701 and a9593f3: a custom `ConversationStore` must implement
     three new methods, `append_synced`, `fill_media_placeholder` and
     `revoke`, and pass `conversation_conformance::run`
-    ([cms-inbox.md](cms-inbox.md#1-storage-postgres-and-migrations)).
+    ([cms-inbox.md](cms-inbox/setup.md#1-storage-postgres-and-migrations)).
   - af5b1f8: that suite also fails a custom store that fills a revoked
     placeholder or lets a revoke's tombstone into the conversation
     summary.
@@ -481,7 +481,7 @@ notification queue on top must be idempotent itself: tag each message with
        both tables for the rewrite: 200,006 messages (a 153 MB table)
        took 1 to 2 seconds on a local Postgres 18.
     5. **Update SQL of your own**
-       ([cms-inbox.md](cms-inbox.md#1-storage-postgres-and-migrations)).
+       ([cms-inbox.md](cms-inbox/setup.md#1-storage-postgres-and-migrations)).
     6. **Start the new revision.**
 
     Existing rows keep their content; a NUL an older revision stored as
@@ -579,7 +579,7 @@ The Postgres store deletes for real: `purge_before`, `apply_retention`,
 `trim_conversations` and `erase_all` run `DELETE`s (and, for a group message under
 `ErasureMode::Redact`, an `UPDATE` that overwrites its content). What a
 deletion leaves behind is Postgres's, and yours to handle
-([cms-inbox.md § 8](cms-inbox.md#8-erasing-a-customer-and-retention)
+([cms-inbox.md § 8](cms-inbox/erasure.md#8-erasing-a-customer-and-retention)
 says what the store itself does not reach):
 
 - **Dead rows.** A deleted or overwritten row stays on disk, with its

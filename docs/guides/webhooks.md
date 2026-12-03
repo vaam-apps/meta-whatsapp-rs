@@ -215,10 +215,10 @@ every time.
 | `TemplateStatusUpdated`, `TemplateQualityUpdated`, `TemplateCategoryUpdated` | template health | merchants' templates |
 | `AccountUpdated` (`account_update`) | restrictions, violations | also onboarding and offboarding; for `Partner*` events `waba_id` comes from `waba_info` (the entry id is a business portfolio, kept as `entry_id`), and a partner app event without one has none |
 | `PhoneNumberQualityUpdated`, `BusinessCapabilityUpdated`, `AccountAlert` | limits and quality | per merchant |
-| `CallUpdated`, `CallStatusUpdated` (`calls`) | call events and the status of the business's calls (`meta-whatsapp-rs-groups-and-calling`) | `InboxSink` records the ones that reopen the 24-hour window (the customer's call, answered or not; the customer accepting yours: `calling/pricing`) as window events, so `Inbox::reply` answers a customer who called ([cms-inbox.md](cms-inbox.md#5-the-24-hour-window-in-the-ui)) |
+| `CallUpdated`, `CallStatusUpdated` (`calls`) | call events and the status of the business's calls (`meta-whatsapp-rs-groups-and-calling`) | `InboxSink` records the ones that reopen the 24-hour window (the customer's call, answered or not; the customer accepting yours: `calling/pricing`) as window events, so `Inbox::reply` answers a customer who called ([cms-inbox.md](cms-inbox/window.md#5-the-24-hour-window-in-the-ui)) |
 | `UserIdChanged` (`user_id_update`) | a customer's BSUID changed | `InboxSink` links the previous BSUID, and the update's phone number, to the current one, so an erasure finds both; the conversations are not merged |
 | `UserActionReported` (`messages`, `user_actions`) | Marketing Messages API link clicks (body or call-to-action); no user or message named, correlate by `click_id` | — |
-| `ThreadControlChanged` (`messaging_handovers`), `StandbyObserved` (`standby`) | Conversation Routing: you gained (`control_passed`) or lost (`control_taken`) a thread; a copy of a thread you only observe | no API reports the owner: keep it yourself from the handovers, the messages you receive (owner) and the standby copies (not owner), your own `release` (no event) and 24 hours of user inactivity (the thread goes idle), per `conversation-routing/thread-control`; never answer a standby copy; `InboxSink` tracks it for the inbox (`Inbox::thread_owner`; `Inbox::reply` refuses while another app owns the thread; [cms-inbox.md](cms-inbox.md#conversation-routing-who-owns-the-thread), `OPEN_QUESTIONS.md` #44) |
+| `ThreadControlChanged` (`messaging_handovers`), `StandbyObserved` (`standby`) | Conversation Routing: you gained (`control_passed`) or lost (`control_taken`) a thread; a copy of a thread you only observe | no API reports the owner: keep it yourself from the handovers, the messages you receive (owner) and the standby copies (not owner), your own `release` (no event) and 24 hours of user inactivity (the thread goes idle), per `conversation-routing/thread-control`; never answer a standby copy; `InboxSink` tracks it for the inbox (`Inbox::thread_owner`; `Inbox::reply` refuses while another app owns the thread; [cms-inbox.md](cms-inbox/routing.md#conversation-routing-who-owns-the-thread), `OPEN_QUESTIONS.md` #44) |
 | `Unknown`, `Unparsed` | a field or shape this version does not type (an `account_update` that did not parse keeps its `waba_info.waba_id` as `waba_id`) | same |
 
 Key customers by their business-scoped user id (`contact.user_id`): since
@@ -331,7 +331,7 @@ let handler = WebhookHandler::builder(verifier, verify_token, sink)
   `meta_whatsapp_rs::erasure::Eraser::new(conversations).with_dead_letters(dead_letters)`,
   whose `erase_all(&phone_number_id, &identities)` erases the
   conversation store and the letters together
-  ([cms-inbox.md § 8](cms-inbox.md#8-erasing-a-customer-and-retention)).
+  ([cms-inbox.md § 8](cms-inbox/erasure.md#8-erasing-a-customer-and-retention)).
   The letters keep their own index (`KvStore` has no scan), by business
   number and contact, under every identifier the event gives (BSUIDs,
   parent BSUIDs, phone numbers without `+`), so an erasure that knows

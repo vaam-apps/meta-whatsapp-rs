@@ -927,7 +927,7 @@ reported, not a failure. Tell the merchant the sync is running and to
 keep the WhatsApp Business app open; the data arrives by webhook.
 `InboxSink` records the echoes and the synced history in the merchant's
 conversations
-([CMS inbox guide](cms-inbox.md#coexistence-the-merchant-also-uses-the-whatsapp-business-app)).
+([CMS inbox guide](cms-inbox/erasure.md#coexistence-the-merchant-also-uses-the-whatsapp-business-app)).
 
 - **Turning it off**: `request.coexistence_sync(false)`, when you request
   the syncs yourself (`merchant.phone_number(pnid).sync_smb_app_data(…)`).

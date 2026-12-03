@@ -109,7 +109,17 @@ export default defineMd3Config({
           { text: "Meta setup and first message", link: "/guides/getting-started" },
           { text: "Embedded Signup", link: "/guides/embedded-signup" },
           { text: "Webhooks", link: "/guides/webhooks" },
-          { text: "CMS inbox", link: "/guides/cms-inbox" },
+          {
+            text: "CMS inbox",
+            link: "/guides/cms-inbox",
+            collapsed: true,
+            items: [
+              { text: "Storage, pipeline, authentication and history", link: "/guides/cms-inbox/setup" },
+              { text: "The 24-hour window, receipts and live updates", link: "/guides/cms-inbox/window" },
+              { text: "Conversation Routing", link: "/guides/cms-inbox/routing" },
+              { text: "Erasure, retention and coexistence", link: "/guides/cms-inbox/erasure" },
+            ],
+          },
           { text: "Marketing and commerce", link: "/guides/marketing-and-commerce" },
           { text: "WhatsApp OTP login", link: "/guides/otp-login" },
           { text: "Documents", link: "/guides/documents" },
