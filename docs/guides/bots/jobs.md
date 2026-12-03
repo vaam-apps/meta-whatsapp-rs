@@ -121,7 +121,7 @@ recipient sent again, an evicted index page a job never found).
 
 **Stable names.** The five namespaces, their keys and their records are
 stable identifiers once released, pending the owner's confirmation
-([architecture.md](../../architecture.md#stable-identifiers)).
+([architecture.md](../../stable-identifiers.md#stable-identifiers)).
 
 **A job store of your own.** The runner reaches its jobs only through
 the `JobStore` trait, so a queue you already run (a table, a broker)

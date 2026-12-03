@@ -6,7 +6,7 @@ service built on the library. This guide runs it, configures it, creates
 tenants and keys, and makes a first authenticated call. The design, with
 its reasons and the owner's decisions, is
 [docs/design/server.md](../design/server.md); the rules it keeps are in
-[architecture.md](../architecture.md#service-meta-whatsapp-server).
+[architecture.md](../service.md#service-meta-whatsapp-server).
 
 > **What exists today (milestones M1a, M1b and M1c, M2a, M2b, M2g, M3a and M3c).** Tenants, API
 > keys, the admin API, attaching the platform's own WhatsApp Business
