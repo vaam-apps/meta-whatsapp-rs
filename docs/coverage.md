@@ -19,7 +19,7 @@ reason. Verified against the docs as mirrored on 2026-09-24 (Graph API
 v25.0).
 
 Grading follows the rule stated once in
-[parity.md § How to read the table](parity.md#how-to-read-the-table) (so a
+[parity.md § How to read the table](parity/reading.md#how-to-read-the-table) (so a
 row with a documented endpoint or field not wrapped is partial, naming
 it); this file's **planned** is parity.md's gap, and its **out of scope**
 parity.md's n/a.

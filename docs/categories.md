@@ -64,7 +64,7 @@ by reference only (36, 37), and 3 are our own (38–40).
 - **Meta docs area**: paths relative to
   `https://developers.facebook.com/documentation/business-messaging/whatsapp/`;
   **(nm)** marks a page the mirror cannot fetch, as in
-  [parity.md](parity.md#how-to-read-the-table).
+  [parity.md](parity/reading.md#how-to-read-the-table).
 - **Coverage rows** link to the rows of [coverage.md](coverage.md); every
   one of its rows 1–34 appears at least once.
 
@@ -117,5 +117,5 @@ by reference only (36, 37), and 3 are our own (38–40).
 
 A pull request that moves a category's status updates its row here in
 the same PR, with its parity rows and coverage rows (see
-[parity.md § How to keep this true](parity.md#how-to-keep-this-true)).
+[parity.md § How to keep this true](parity/plan.md#how-to-keep-this-true)).
 A new area Meta adds to its docs gets the next free number.

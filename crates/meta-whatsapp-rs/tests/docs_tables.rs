@@ -4,6 +4,10 @@
 //! "done" cell all send the next pull request the wrong way. These tests
 //! keep the tables consistent with each other and with the code:
 //!
+//! A table too long for one page is an index page with its header and
+//! counts (`docs/parity.md`) and a directory of pages with its rows
+//! (`docs/parity/`); the checks read both.
+//!
 //! - **`docs/parity.md`**: rows numbered once, 1 to N; every status is
 //!   `library / service`, each done, partial, gap or n/a, or "n/a —
 //!   unofficial protocol"; a service that is partial or a gap names, in
@@ -12,7 +16,7 @@
 //!   by family equal a recount.
 //! - **`docs/categories.md`**: categories numbered once; the count table
 //!   equals a recount; every row of `docs/coverage.md` is cited, each link
-//!   lands on its row's anchor; every parity row cited exists; a side is
+//!   lands on its row's anchor on the page that holds the row; every parity row cited exists; a side is
 //!   done only when every cited parity row is done there, a gap only when
 //!   every one is a gap, and the service's items are its cited rows' items.
 //! - **`docs/coverage.md`**: rows numbered once, each with its anchor, each
@@ -30,7 +34,7 @@
 //!   every library row that is partial or a gap is cited by an item, and
 //!   every item a service status names cites that row. `docs/roadmap.md`
 //!   lists exactly the items that are not done.
-//! - **`OPEN_QUESTIONS.md`**: entries numbered once, each decided or left
+//! - **`OPEN_QUESTIONS.md`** and `docs/open-questions/`: entries numbered once, each decided or left
 //!   open exactly once, and the header's counts equal a recount.
 //! - **Citations** in every Markdown document (the root ones, `docs/`,
 //!   the consumer skills, `.claude/agents` and `.claude/skills`): every
@@ -67,13 +71,20 @@ use std::path::{Component, Path, PathBuf};
 
 // ─── Files ───────────────────────────────────────────────────────────────
 
+// A table too long for one page is an index page (its header and counts)
+// and the pages of a directory (its rows, section by section). `pages`
+// reads both.
 const PARITY: &str = "docs/parity.md";
+const PARITY_PAGES: &str = "docs/parity";
 const CATEGORIES: &str = "docs/categories.md";
+const CATEGORIES_PAGES: &str = "docs/categories";
 const COVERAGE: &str = "docs/coverage.md";
+const COVERAGE_PAGES: &str = "docs/coverage";
 /// The roadmap's items and waves, as data; `ROADMAP_PAGE` lists the open ones.
 const ROADMAP: &str = "docs/data/roadmap.toml";
 const ROADMAP_PAGE: &str = "docs/roadmap.md";
 const QUESTIONS: &str = "OPEN_QUESTIONS.md";
+const QUESTIONS_PAGES: &str = "docs/open-questions";
 /// The ids the service's design defined (its decisions, its library batches).
 const DESIGN: &str = "docs/data/design.toml";
 
@@ -124,6 +135,30 @@ fn read(path: &Path) -> String {
 
 fn doc(relative: &str) -> String {
     read(&repo().join(relative))
+}
+
+/// An index page and the Markdown pages of its directory, in name order,
+/// as (path, text).
+fn pages(index: &str, dir: &str) -> Vec<(String, String)> {
+    let mut out = vec![(index.to_owned(), doc(index))];
+    for path in sorted_dir(&repo().join(dir)) {
+        if path.extension().is_some_and(|e| e == "md") {
+            out.push((rel(&path), read(&path)));
+        }
+    }
+    out
+}
+
+/// The numbered table rows of `pages`, each with its `path:line`.
+fn table_rows(pages: &[(String, String)]) -> Vec<(String, u32, Vec<String>)> {
+    pages
+        .iter()
+        .flat_map(|(path, text)| {
+            numbered_rows(text)
+                .into_iter()
+                .map(move |(line, n, cells)| (format!("{path}:{line}"), n, cells))
+        })
+        .collect()
 }
 
 fn rel(path: &Path) -> String {
@@ -223,13 +258,14 @@ fn numbered_rows(markdown: &str) -> Vec<(usize, u32, Vec<String>)> {
         .collect()
 }
 
-/// Problems with the numbering of `rows`: each number once, 1 to N.
-fn numbering_problems<T>(what: &str, rows: &[(usize, u32, T)]) -> Vec<String> {
+/// Problems with the numbering of `rows` (each at its `path:line`): each
+/// number once, 1 to N.
+fn numbering_problems<T>(what: &str, rows: &[(String, u32, T)]) -> Vec<String> {
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
-    for (line, n, _) in rows {
+    for (at, n, _) in rows {
         if !seen.insert(*n) {
-            problems.push(format!("{what}:{line}: number {n} used twice"));
+            problems.push(format!("{at}: number {n} used twice"));
         }
     }
     let expected: BTreeSet<u32> = (1..=u32::try_from(rows.len()).unwrap()).collect();
@@ -391,7 +427,7 @@ fn parse_status(cell: &str) -> Result<Option<Status>, String> {
 
 /// A parity row: its line, number and status.
 struct ParityRow {
-    line: usize,
+    at: String,
     number: u32,
     status: Option<Status>,
 }
@@ -399,17 +435,17 @@ struct ParityRow {
 fn parity_rows() -> (Vec<ParityRow>, Vec<String>) {
     let mut problems = Vec::new();
     let mut rows = Vec::new();
-    for (line, number, cells) in numbered_rows(&doc(PARITY)) {
+    for (at, number, cells) in table_rows(&pages(PARITY, PARITY_PAGES)) {
         if cells.len() != 9 {
-            problems.push(format!("{PARITY}:{line}: {} cells, not 9", cells.len()));
+            problems.push(format!("{at}: {} cells, not 9", cells.len()));
             continue;
         }
         let status = parse_status(&cells[8]).unwrap_or_else(|why| {
-            problems.push(format!("{PARITY}:{line}: {why}"));
+            problems.push(format!("{at}: {why}"));
             None
         });
         rows.push(ParityRow {
-            line,
+            at,
             number,
             status,
         });
@@ -656,28 +692,29 @@ fn waves() -> Vec<(u32, String)> {
 
 // ─── Open questions and decisions ────────────────────────────────────────
 
-/// The open questions: number → (line, decided, left open).
-fn questions() -> BTreeMap<u32, (usize, usize, usize)> {
-    let markdown = doc(QUESTIONS);
-    let mut out: BTreeMap<u32, (usize, usize, usize)> = BTreeMap::new();
-    let mut current: Option<u32> = None;
-    for (line, text) in prose_lines(&markdown) {
-        if text.starts_with("## ") || text.starts_with("<!--") {
-            current = None;
-        }
-        let number = text
-            .split_once(". **")
-            .and_then(|(n, _)| n.parse::<u32>().ok());
-        if let Some(n) = number {
-            assert!(
-                out.insert(n, (line, 0, 0)).is_none(),
-                "{QUESTIONS}:{line}: #{n} twice"
-            );
-            current = Some(n);
-        }
-        if let Some(entry) = current.and_then(|n| out.get_mut(&n)) {
-            entry.1 += text.matches("**Decided ").count();
-            entry.2 += text.matches("**Left open on ").count();
+/// The open questions: number → (`path:line`, decided, left open).
+fn questions() -> BTreeMap<u32, (String, usize, usize)> {
+    let mut out: BTreeMap<u32, (String, usize, usize)> = BTreeMap::new();
+    for (path, markdown) in pages(QUESTIONS, QUESTIONS_PAGES) {
+        let mut current: Option<u32> = None;
+        for (line, text) in prose_lines(&markdown) {
+            if text.starts_with("## ") || text.starts_with("<!--") {
+                current = None;
+            }
+            let number = text
+                .split_once(". **")
+                .and_then(|(n, _)| n.parse::<u32>().ok());
+            if let Some(n) = number {
+                assert!(
+                    out.insert(n, (format!("{path}:{line}"), 0, 0)).is_none(),
+                    "{path}:{line}: #{n} twice"
+                );
+                current = Some(n);
+            }
+            if let Some(entry) = current.and_then(|n| out.get_mut(&n)) {
+                entry.1 += text.matches("**Decided ").count();
+                entry.2 += text.matches("**Left open on ").count();
+            }
         }
     }
     out
@@ -767,7 +804,10 @@ fn cited_decisions(line: &str) -> Vec<u32> {
 fn parity_rows_statuses_and_counts() {
     let markdown = doc(PARITY);
     let (rows, mut problems) = parity_rows();
-    let numbered: Vec<(usize, u32, ())> = rows.iter().map(|r| (r.line, r.number, ())).collect();
+    let numbered: Vec<(String, u32, ())> = rows
+        .iter()
+        .map(|r| (r.at.clone(), r.number, ()))
+        .collect();
     problems.extend(numbering_problems(PARITY, &numbered));
     let counted: Vec<&Status> = rows.iter().filter_map(|r| r.status.as_ref()).collect();
     let tally = |grade: fn(&Status) -> Grade| -> Vec<u32> {
@@ -876,14 +916,11 @@ fn parity_rows_statuses_and_counts() {
 
 #[test]
 fn coverage_rows_and_anchors() {
-    let markdown = doc(COVERAGE);
-    let rows = numbered_rows(&markdown);
+    let rows = table_rows(&pages(COVERAGE, COVERAGE_PAGES));
     let mut problems = numbering_problems(COVERAGE, &rows);
-    for (line, number, cells) in &rows {
+    for (at, number, cells) in &rows {
         if !cells[0].contains(&format!("<a id=\"row-{number}\"></a>")) {
-            problems.push(format!(
-                "{COVERAGE}:{line}: row {number} has no `row-{number}` anchor"
-            ));
+            problems.push(format!("{at}: row {number} has no `row-{number}` anchor"));
         }
         let status = cells.last().unwrap();
         if !["**done**", "**partial**", "planned", "out of scope"]
@@ -891,7 +928,7 @@ fn coverage_rows_and_anchors() {
             .any(|word| status.starts_with(word))
         {
             problems.push(format!(
-                "{COVERAGE}:{line}: the status starts with none of **done**, **partial**, planned, out of scope"
+                "{at}: the status starts with none of **done**, **partial**, planned, out of scope"
             ));
         }
     }
@@ -904,16 +941,18 @@ fn categories_agree_with_parity_and_coverage() {
     let markdown = doc(CATEGORIES);
     let (parity, _) = parity_rows();
     let parity: HashMap<u32, &ParityRow> = parity.iter().map(|r| (r.number, r)).collect();
-    let coverage: BTreeSet<u32> = numbered_rows(&doc(COVERAGE))
+    // Each coverage row and the page it is on, as a category's page links it.
+    let coverage: BTreeMap<u32, String> = table_rows(&pages(COVERAGE, COVERAGE_PAGES))
         .into_iter()
-        .map(|(_, n, _)| n)
+        .map(|(at, n, _)| (n, at.split(':').next().unwrap_or_default().to_owned()))
         .collect();
-    let rows = numbered_rows(&markdown);
+    let rows = table_rows(&pages(CATEGORIES, CATEGORIES_PAGES));
     let mut problems = numbering_problems(CATEGORIES, &rows);
     let mut cited_coverage = BTreeSet::new();
     let mut counts = [[0u32; 3]; 2];
-    for (line, number, cells) in &rows {
-        let at = format!("{CATEGORIES}:{line} (category {number})");
+    for (at, number, cells) in &rows {
+        let page = Path::new(at.split(':').next().unwrap_or_default());
+        let at = format!("{at} (category {number})");
         if cells.len() != 9 {
             problems.push(format!("{at}: {} cells, not 9", cells.len()));
             continue;
@@ -925,16 +964,23 @@ fn categories_agree_with_parity_and_coverage() {
                 break;
             };
             let target = tail.split(')').next().unwrap_or_default();
-            if target != format!("coverage.md#row-{label}") {
+            let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let lands = rel(&normalize(&repo().join(page).parent().unwrap().join(path)));
+            if let Ok(n) = label.parse::<u32>() {
+                match coverage.get(&n) {
+                    None => problems.push(format!("{at}: coverage row {n} does not exist")),
+                    Some(on) if *on != lands || anchor != format!("row-{label}") => {
+                        problems.push(format!(
+                            "{at}: coverage link `[{label}]({target})` does not land on row {label} ({on})"
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                cited_coverage.insert(n);
+            } else {
                 problems.push(format!(
                     "{at}: coverage link `[{label}]({target})` does not land on row {label}"
                 ));
-            }
-            if let Ok(n) = label.parse::<u32>() {
-                if !coverage.contains(&n) {
-                    problems.push(format!("{at}: coverage row {n} does not exist"));
-                }
-                cited_coverage.insert(n);
             }
             rest = &link[1..];
         }
@@ -1004,6 +1050,7 @@ fn categories_agree_with_parity_and_coverage() {
             ));
         }
     }
+    let coverage: BTreeSet<u32> = coverage.into_keys().collect();
     if cited_coverage != coverage {
         problems.push(format!(
             "{CATEGORIES}: coverage rows cited by no category: {:?}",
@@ -1217,19 +1264,19 @@ fn every_open_row_is_planned_and_every_cited_row_is_real() {
         let Some(status) = &row.status else { continue };
         if status.library.open() && !citations.values().any(|rows| rows.contains(&row.number)) {
             problems.push(format!(
-                "{PARITY}:{}: row {} is {:?} in the library, and no roadmap item cites it",
-                row.line, row.number, status.library
+                "{}: row {} is {:?} in the library, and no roadmap item cites it",
+                row.at, row.number, status.library
             ));
         }
         for id in &status.items {
             match citations.get(id.as_str()) {
                 None => problems.push(format!(
-                    "{PARITY}:{}: row {} names {id}, which is no roadmap item",
-                    row.line, row.number
+                    "{}: row {} names {id}, which is no roadmap item",
+                    row.at, row.number
                 )),
                 Some(cited) if !cited.contains(&row.number) => problems.push(format!(
-                    "{PARITY}:{}: row {} names {id}, which does not cite it",
-                    row.line, row.number
+                    "{}: row {} names {id}, which does not cite it",
+                    row.at, row.number
                 )),
                 Some(_) => {}
             }
@@ -1247,10 +1294,10 @@ fn open_questions_are_counted_and_decided_once() {
         questions.len()
     );
     let mut problems = Vec::new();
-    for (n, (line, decided, left)) in &questions {
+    for (n, (at, decided, left)) in &questions {
         if decided + left != 1 {
             problems.push(format!(
-                "{QUESTIONS}:{line}: #{n} is decided {decided} and left open {left} times, not once in all"
+                "{at}: #{n} is decided {decided} and left open {left} times, not once in all"
             ));
         }
     }
@@ -1986,13 +2033,16 @@ fn table_symbols_resolve() {
     let index = Index::build();
     let mut problems = Vec::new();
     let mut checked = 0;
-    for (file, columns) in [(PARITY, [6, 7]), (CATEGORIES, [3, 4])] {
-        for (line, _, cells) in numbered_rows(&doc(file)) {
+    for (file, dir, columns) in [
+        (PARITY, PARITY_PAGES, [6, 7]),
+        (CATEGORIES, CATEGORIES_PAGES, [3, 4]),
+    ] {
+        for (at, _, cells) in table_rows(&pages(file, dir)) {
             for column in columns {
                 for span in code_spans(cells.get(column).map_or("", String::as_str)) {
                     checked += 1;
                     if let Some(problem) = index.span_problem(span) {
-                        problems.push(format!("{file}:{line}: {problem}"));
+                        problems.push(format!("{at}: {problem}"));
                     }
                 }
             }
