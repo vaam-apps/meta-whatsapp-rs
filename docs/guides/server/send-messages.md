@@ -1,6 +1,7 @@
 # Service: Send messages
 
-Part of [Run the service: meta-whatsapp-server](../server.md).
+Part of [Run the service: meta-whatsapp-server](../server.md). The `Idempotency-Key` header is in
+[Repeating a request safely](../server.md#idempotency-keys).
 
 ## Send messages
 
@@ -106,54 +107,3 @@ concluding the message never went out.
 - `POST /v1/numbers/{pn}/messages/{message_id}/read` shows the blue ticks
   on a received message; `{"typing_indicator": true}` shows "typing…" too,
   only when you are about to reply.
-
-### Idempotency keys
-
-Sends, uploads, template creation and a display name's request take an `Idempotency-Key` header (1
-to 255 visible ASCII characters), scoped to the tenant. Derive it from
-your own records (`order:1234:shipped`) and set `callback_data` to the
-same. With one:
-
-- the same key and request never reach Meta twice: a repeat gets the
-  first answer back, byte for byte, with `Idempotent-Replayed: true`,
-  including a `504 timeout` (the message may have gone out: reconcile
-  through its status events, never with a new key);
-- an answer that proves nothing was sent (`may_have_been_sent: false`: a
-  validation refusal, a 4xx from Meta such as `409
-  customer_service_window_closed`, throttling) **releases** the key, so
-  you may repeat the request with it once the cause is fixed;
-- the same key with another request is `422 idempotency_key_reused`; a
-  repeat while the first still runs `409 idempotency_in_progress`; a
-  repeat after the first died mid-way (its lease, twice the Graph
-  timeout, ran out) `409 outcome_unknown`, `may_have_been_sent: true`,
-  never a new send.
-
-Answers are kept `WA_SERVER_IDEMPOTENCY_TTL` (24 hours), then the key is
-free again.
-
-What "the same request" means: the operation and what it acts on, never
-how its path is spelled. A key covers the operation (a send, an upload,
-a template creation), the number or WABA its path names, read as an id
-(`/v1/numbers/106540352242922/messages` and the same path with the
-digits percent-encoded are one request), and the body: a JSON body as
-JSON (key order and whitespace do not count; `1` and `1.0` are two
-bodies), an upload as its type, its file name as the service sends it to
-Meta (cleaned: `résumé.pdf` goes as `r_sum_.pdf`) and its file. The same key and body on another of your numbers,
-or for another operation, is `422 idempotency_key_reused`.
-
-> **Changed before the first release** (roadmap S6, design D27): before
-> it, a key covered the request's method, its path as sent and its
-> body. **Keys claimed before the upgrade keep replaying:** a repeat of
-> the same request, spelled as it was then (the same path, the same
-> body), still gets the kept answer, for as long as the record lives
-> (`WA_SERVER_IDEMPOTENCY_TTL` after the first request, 24 hours by
-> default), because the service also matches the fingerprint of then;
-> with another body it is `422 idempotency_key_reused`, as before. Two
-> limits of that window: a repeat of an old key under another spelling of
-> its path (percent-encoded digits) is `422`, as it was before the
-> upgrade; and during a rolling deploy, a key claimed by an upgraded
-> replica and repeated on one not yet upgraded is `422` there (the old
-> release knows only the old fingerprint), never a second send. Treat a
-> `422 idempotency_key_reused` on a key you reused on purpose as "this
-> key was used": reconcile the first request through its status events,
-> and do not resend it under a new key unless you know it never went out.
