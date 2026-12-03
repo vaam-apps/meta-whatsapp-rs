@@ -26,7 +26,7 @@ Users are keyed by business-scoped user id (`user_id`, BSUID), never by phone nu
 ## Architecture and design
 
 - [Architecture](https://raw.githubusercontent.com/vaam-apps/meta-whatsapp-rs/main/docs/architecture.md): the crates, the ports, the dependency rule and the stable identifiers
-- [Design: the service](https://raw.githubusercontent.com/vaam-apps/meta-whatsapp-rs/main/docs/design/server.md): meta-whatsapp-server's design, error codes and decisions
+- [Design: the service](https://raw.githubusercontent.com/vaam-apps/meta-whatsapp-rs/main/docs/design/server.md): where meta-whatsapp-server's design went, and the error model and decision ids that stay
 - [OpenAPI document](https://raw.githubusercontent.com/vaam-apps/meta-whatsapp-rs/main/crates/meta-whatsapp-server/openapi/v1.json): the service's `/v1` API, generated from its code
 
 ## Status and plan

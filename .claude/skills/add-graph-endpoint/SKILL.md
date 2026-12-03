@@ -152,7 +152,8 @@ metadata:
 7. **Docs**: rustdoc on every public item; module doc lists the Meta
    paths. Update `docs/coverage.md`, the capability's row in
    `docs/parity.md` (the symbol that now does it, and its status), its
-   category in `docs/categories.md` when that moves, and tick the
-   `docs/roadmap.md` item, in the same PR (`just test` runs
+   category in `docs/categories.md` when that moves, and mark the item
+   `done = true` in `docs/data/roadmap.toml` (dropping it from
+   `docs/roadmap.md`), in the same PR (`just test` runs
    `tests/docs_tables.rs` over them).
 8. `just ci`.

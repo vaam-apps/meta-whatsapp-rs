@@ -39,7 +39,7 @@ Error ─ Api(GraphApiError) → .kind(): ErrorKind   (branch here)
   decided there too: the service's HTTP status table
   (`crates/meta-whatsapp-server-core/src/error.rs`, `kind_code` and `CODES`;
   `crates/meta-whatsapp-server/tests/errors.rs`, which reads the table of
-  `docs/design/server.md` section 5.2: add the code there too) is one,
+  `docs/guides/server/error-model.md` section 5.2: add the code there too) is one,
   and its codes are a public contract (the OpenAPI document's
   `ErrorCode`, regenerate and commit it).
 - `is_retryable()` = could succeed later. **Safe to resend automatically**

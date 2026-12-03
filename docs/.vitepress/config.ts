@@ -192,6 +192,7 @@ export default defineMd3Config({
               { text: "Number settings", link: "/guides/server/number-settings" },
               { text: "Marketing messages", link: "/guides/server/marketing" },
               { text: "Rate limits, the contract and errors", link: "/guides/server/contract" },
+              { text: "The error model", link: "/guides/server/error-model" },
               { text: "Receiving Meta's webhooks", link: "/guides/server/webhooks-in" },
               { text: "Webhooks out", link: "/guides/server/webhooks-out" },
               { text: "Doctor and operations", link: "/guides/server/operations" },

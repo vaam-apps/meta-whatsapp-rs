@@ -149,7 +149,7 @@ phone number alone.
   `n/a — <reason>`).
 - A change to a capability updates its row in `docs/parity.md` (and its
   category in `docs/categories.md`, its row in `docs/coverage.md`, and
-  the item in `docs/roadmap.md`) in the same PR; a row says done only
+  the item in `docs/data/roadmap.toml` and `docs/roadmap.md`) in the same PR; a row says done only
   when the code shows it. `crates/meta-whatsapp-rs/tests/docs_tables.rs`
   (in `just test`) checks the tables' counts, statuses, cross-references
   and cited symbols.
