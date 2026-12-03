@@ -7,7 +7,7 @@ description: "Sending marketing messages and managing max price and Click-to-Wha
 
 > **Verified against meta-whatsapp-rs d3b92bdeda5cd1e1e9565ca936bd060ffa86f726 (2026-11-07).** On another revision, trust the service's `/v1/openapi.json` over this page.
 
-Reference code: [examples/marketing.ts](examples/marketing.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#marketing-messages-api-max-price-and-welcome-message-sequences).
+Reference code: [examples/marketing.ts](examples/marketing.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/marketing.md#marketing-messages-api-max-price-and-welcome-message-sequences).
 
 ## When to use
 

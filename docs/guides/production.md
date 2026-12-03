@@ -166,7 +166,7 @@ after it changes, `meta-whatsapp-server webhooks reseal` (or `POST
 /v1/admin/webhooks/reseal`) seals them again under the new key, and the old
 one leaves `WA_SERVER_DATA_PREVIOUS_KEYS` once a run reports nothing
 skipped and nothing unreadable (steps in the
-[server guide](server.md#rotating-the-data-key)).
+[server guide](server/webhooks-out.md#rotating-the-data-key)).
 
 `AccessToken`, `AppSecret`, `VerifyToken`, `SecretBytes`, `SignupCode`,
 `TwoStepPin`, `OtpPepper` and `VaultKey` print `[REDACTED]` (or only an id)

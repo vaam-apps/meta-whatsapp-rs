@@ -7,7 +7,7 @@ description: "The bot through meta-whatsapp-server, the meta-whatsapp-rs HTTP se
 
 > **Verified against meta-whatsapp-rs a1dbc28c9f157cd372ae240cdca35e8aa23cffac (2026-11-08).** On another revision, trust the service's `/v1/openapi.json` over this page.
 
-Reference code: [examples/bot.ts](examples/bot.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server.md#the-bot). The decisions are the design's D460 to D467, the implementer's proposals awaiting the coordinator's decision, each swappable; the names below are pending the owner's confirmation and can change before the first release.
+Reference code: [examples/bot.ts](examples/bot.ts), type-checked against the service's OpenAPI document. Operators' guide: [docs/guides/server.md](https://github.com/vaam-apps/meta-whatsapp-rs/blob/main/docs/guides/server/bot.md#the-bot). The decisions are the design's D460 to D467, the implementer's proposals awaiting the coordinator's decision, each swappable; the names below are pending the owner's confirmation and can change before the first release.
 
 ## When to use
 
