@@ -596,7 +596,7 @@ is one write transaction, and on Redis one script per conversation (at
 most 1024 rows each, several for a conversation further over its cap). To run either on a schedule, the bot
 framework's `RetentionPolicy` and `RetentionSweeper`
 (`meta_whatsapp_rs::bot::retention`, feature `bot`;
-[bots.md § 11](bots.md#11-retention-and-auto-delete)) apply an age and a
+[bots.md § 11](bots/jobs.md#11-retention-and-auto-delete)) apply an age and a
 cap together.
 
 ## Pitfalls

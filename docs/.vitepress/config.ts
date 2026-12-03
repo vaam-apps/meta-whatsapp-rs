@@ -113,7 +113,19 @@ export default defineMd3Config({
           { text: "Marketing and commerce", link: "/guides/marketing-and-commerce" },
           { text: "WhatsApp OTP login", link: "/guides/otp-login" },
           { text: "Documents", link: "/guides/documents" },
-          { text: "Bots", link: "/guides/bots" },
+          {
+            text: "Bots",
+            link: "/guides/bots",
+            collapsed: true,
+            items: [
+              { text: "Commands, guards, middleware and plugins", link: "/guides/bots/commands" },
+              { text: "The webhook, inbox replies and help", link: "/guides/bots/wiring" },
+              { text: "Markdown and rich replies", link: "/guides/bots/markdown" },
+              { text: "Paced broadcasts", link: "/guides/bots/broadcasts" },
+              { text: "Paced broadcasts: failed sends, reports and cancels", link: "/guides/bots/broadcast-results" },
+              { text: "Jobs, retention and testing", link: "/guides/bots/jobs" },
+            ],
+          },
           { text: "Production", link: "/guides/production" },
           {
             text: "Run the service",
