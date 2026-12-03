@@ -21,8 +21,8 @@ The table has one row per identifier. It is split into parts:
 
 - [Rows 1 to 26](stable-identifiers/rows-1-26.md), from `wa-rs/token-vault/v1`
 - [Rows 27 to 37](stable-identifiers/rows-27-37.md), from `meta-whatsapp-server/outbox-key/v1`
-- [Rows 38 to 49](stable-identifiers/rows-38-49.md), from `wa_server_signup_attempts` (`waba_id`, its primary key, referencing `wa_server_wabas` `ON DELETE CASCADE`; `tenant_id`; `failed_step`, one of the library's step names; `session`, the library's `SessionInfo` as JSON; `finish_kind`, a `FinishKind`'s event string; `created_at`, `updated_at`), `wa_server_vault_records` (`kind`, `waba` or `business`; `id`; `recorded_at`; primary key `(kind, id)`), migration 6 (`signup`) (added by roadmap M3a; every name **pending the owner's confirmation before the first release**, roadmap § Owner touchpoints)
-- [Rows 50 to 53](stable-identifiers/rows-50-53.md), from `wa.bot.jobs`, `wa.bot.jobs.due`, `wa.bot.jobs.sent`, `wa.bot.jobs.message`, `wa.bot.jobs.limited` (**pending the owner's confirmation before the first release**, roadmap § Owner touchpoints; added by B3)
+- [Rows 38 to 49](stable-identifiers/rows-38-49.md), from `wa_server_signup_attempts`
+- [Rows 50 to 53](stable-identifiers/rows-50-53.md), from `wa.bot.jobs`
 
 Library store namespaces are `wa.<module>[.<purpose>]` (`wa.token`,
 `wa.otp.rate`, `wa.webhook.dedup`, `wa.bot.cooldown`): a new typed store
@@ -36,3 +36,4 @@ Not ours to rename either: Meta's names (`wa_id`, `wamid`, `waba_id`,
 `wa.me`, `WA_EMBEDDED_SIGNUP`, …), and the `WA_` environment variables
 of the examples and the dev container (`WA_TENANTS`, `WA_OTP_NAMESPACE`,
 `WA_FIREWALL_*`, …), which are about WhatsApp, not about this project.
+
