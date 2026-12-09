@@ -12,6 +12,24 @@ matrix, [docs/parity.md](docs/parity.md) and
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) for the decisions (all but one
 decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
 
+### Changed (SQL in `.sql` files: the Postgres adapters)
+
+- **The Postgres adapters' statements are `.sql` files**:
+  `PostgresKvStore` and `PostgresConversationStore` run statements from
+  `crates/meta-whatsapp-adapters/sql/postgres/{kv,conversation}/*.sql`,
+  one per operation and page shape, embedded with `include_str!` and
+  rendered for the `TablePrefix` once per store; no SQL text is built in
+  Rust any more (the variable shapes were already arrays or fixed
+  alternatives). **Migration 5** (`conversation functions`) adds
+  `<prefix>conversation_purge_v1(timestamptz, text)` and
+  `<prefix>conversation_trim_v1(bigint, text)`, which `purge_before` and
+  `trim_conversations` now call: one round trip instead of four, the same
+  purge lock taken first, the same statements. It changes no table; an
+  instance of the previous revision keeps working beside it, but its
+  `migrate` refuses the migrated database (`VersionMissing(5)`). The
+  function names are stable identifiers (a change is a `_v2`), added and
+  awaiting the owner's confirmation before the first release.
+
 ### Changed (CrateStack 0.23)
 
 - **CrateStack 0.17.2 → 0.23.1** (roadmap S12's upgrade path): every

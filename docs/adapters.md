@@ -38,7 +38,12 @@ Part of [meta-whatsapp-rs architecture](architecture.md).
   it); the group messages an erasure
   redacts or deletes are the number's, so the number lock covers them;
   `set_thread_owner` and `put_contact` one upsert
-  whose update applies only when the stored record is not later.
+  whose update applies only when the stored record is not later. Every
+  statement is a file under `sql/postgres/{kv,conversation}/`, rendered
+  for the prefix once per store; migration 5 adds the functions
+  `<prefix>conversation_purge_v1` and `<prefix>conversation_trim_v1`,
+  which take the purge lock and run the purge or the trim in one round
+  trip (versioned names: a change is a `_v2` beside them).
 - `store::{SqliteKvStore, SqliteConversationStore}` (feature `sqlite`,
   roadmap L8; sqlx's SQLite driver with the library compiled in, no TLS;
   embedded migrations of their own, `migrations-sqlite/`, under the same
