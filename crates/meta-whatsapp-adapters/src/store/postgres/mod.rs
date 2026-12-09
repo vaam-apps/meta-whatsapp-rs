@@ -23,7 +23,35 @@
 //! Tables land in the first schema of the connection's `search_path`.
 //!
 //! All queries are runtime queries (no `query!` macros): building never needs
-//! a database.
+//! a database. Each statement is a file under
+//! `crates/meta-whatsapp-adapters/sql/postgres/<area>/<operation>.sql` (`kv`
+//! for [`PostgresKvStore`], `conversation` for
+//! [`PostgresConversationStore`]), embedded at compile time and rendered for
+//! the store's [`TablePrefix`] once, when the store is built: the same
+//! placeholder the migrations use, so the SQL you read there is the SQL that
+//! runs.
+//!
+//! # Functions (migration `0005`)
+//!
+//! Migration 5 creates two PL/pgSQL functions, so that
+//! [`ConversationStore::purge_before`] and
+//! [`ConversationStore::trim_conversations`] are one round trip each
+//! instead of a client-side transaction of four (`BEGIN`, the purge lock,
+//! the statement, `COMMIT`): `<prefix>conversation_purge_v1(cutoff
+//! timestamptz, number_id text)` and `<prefix>conversation_trim_v1(keep_last
+//! bigint, number_id text)` (`number_id` NULL: every business number). Each
+//! takes the same advisory lock, then runs the same statement, with a
+//! snapshot taken after the lock as before. They run with the caller's
+//! rights and resolve tables in the caller's `search_path`, like the
+//! statements. Their names carry a version and are stable identifiers: a
+//! later change is a `_v2` beside them, created by a later migration, so
+//! that replicas of two releases each call their own. Migration 5 changes
+//! no table: an instance of the previous revision keeps working beside it
+//! (it runs the same statements in its own transaction, under the same
+//! lock), but its `migrate` then refuses the database (`VersionMissing(5)`).
+//!
+//! [`ConversationStore::purge_before`]: meta_whatsapp_core::store::ConversationStore::purge_before
+//! [`ConversationStore::trim_conversations`]: meta_whatsapp_core::store::ConversationStore::trim_conversations
 //!
 //! # The database server's clock is the clock
 //!
@@ -279,9 +307,6 @@ pub use kv::PostgresKvStore;
 /// the names of their time (docs/architecture.md § "Stable identifiers").
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
-/// The placeholder the migration files use for the table prefix.
-const PLACEHOLDER: &str = "{prefix}";
-
 /// Create or upgrade the tables with the default `wa_` prefix. Idempotent and
 /// safe to run from several instances at once (sqlx takes an advisory lock).
 pub async fn migrate(pool: &PgPool) -> Result<(), StorageError> {
@@ -304,7 +329,7 @@ fn migrations(prefix: &TablePrefix) -> Vec<Migration> {
         .map(|m| {
             // Safe to splice: the prefix is validated (see `TablePrefix`)
             // and the rest is this crate's own SQL.
-            let sql = AssertSqlSafe(m.sql.as_str().replace(PLACEHOLDER, prefix.as_str()));
+            let sql = AssertSqlSafe(prefix.render(m.sql.as_str()));
             Migration::new(
                 m.version,
                 m.description.clone(),
@@ -332,6 +357,7 @@ mod tests {
 
     use super::*;
     use crate::store::table_prefix::MAX_PREFIX_LEN;
+    use crate::store::table_prefix::PLACEHOLDER;
 
     /// What a database migrated before the rename to meta-whatsapp-rs
     /// holds: the default prefix's table names, and the checksum sqlx
@@ -383,7 +409,7 @@ mod tests {
 
     /// `(version, SHA-384 hex)` of every migration under the default
     /// prefix. A new migration adds a line; an existing line never changes.
-    const PINNED_CHECKSUMS: [(i64, &str); 4] = [
+    const PINNED_CHECKSUMS: [(i64, &str); 5] = [
         (
             1,
             "67378b1ee4f8340fac500d4cbb845aaf2cd910d6971daf6737ee66d5ca0d3c49cf5eab437ce50e562cb10bd4405795b6",
@@ -400,13 +426,17 @@ mod tests {
             4,
             "507506d34ea4f3bceac2d8db41849ac7ea8967145cdf3e775bce49b021a7818b3d9be6cfd6af4ac2a711cf350d06b675",
         ),
+        (
+            5,
+            "8cd4c637c5b45c2cd3242700c35ea9c9e48ab83c8956b9e45f8fd08d4ff7c3e2993825c48358d42daf4155484aed8d6b",
+        ),
     ];
 
     #[test]
     fn longest_derived_identifier_fits_postgres_limit() {
         let prefix = TablePrefix::new("a".repeat(MAX_PREFIX_LEN)).unwrap();
         for m in MIGRATIONS.iter() {
-            let sql = m.sql.as_str().replace(PLACEHOLDER, prefix.as_str());
+            let sql = prefix.render(m.sql.as_str());
             for word in sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
                 if word.starts_with(prefix.as_str()) {
                     assert!(word.len() <= 63, "`{word}` exceeds 63 bytes");
@@ -425,6 +455,14 @@ mod tests {
                 "migration {} uses the prefix",
                 m.version
             );
+            // A function's body is statements: checked as the statement
+            // files are, and left out of the DDL checks below (its joins
+            // say ` ON ` too).
+            let (sql, bodies) = split_function_bodies(sql);
+            for body in &bodies {
+                assert_statement_is_prefixed(&format!("migration {}", m.version), body);
+            }
+            let sql = sql.as_str();
             for stmt in [
                 "CREATE TABLE ",
                 "CREATE INDEX ",
@@ -443,5 +481,240 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The function bodies (`$$ … $$`) of a migration, and the migration
+    /// without them.
+    fn split_function_bodies(sql: &str) -> (String, Vec<String>) {
+        let mut parts = sql.split("$$");
+        let mut outside = parts.next().unwrap_or_default().to_owned();
+        let mut bodies = Vec::new();
+        while let (Some(body), Some(rest)) = (parts.next(), parts.next()) {
+            bodies.push(body.to_owned());
+            outside.push_str(rest);
+        }
+        (outside, bodies)
+    }
+
+    /// `sql` without its `--` comments, its whitespace runs one space.
+    fn words(sql: &str) -> String {
+        sql.lines()
+            .map(|line| line.find("--").map_or(line, |i| &line[..i]))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Every table a statement template reads or writes is named through
+    /// the prefix placeholder: what follows `FROM`, `JOIN`, `USING`,
+    /// `INSERT INTO` and `UPDATE` (not `FOR UPDATE`, `DO UPDATE`) is a
+    /// prefixed name, a CTE of the statement, a subquery, `LATERAL` or
+    /// `unnest`; every `::regclass` and `nextval` names a prefixed object.
+    /// After rendering, no brace-wrapped placeholder is left.
+    fn assert_statement_is_prefixed(name: &str, template: &str) {
+        let sql = words(template);
+        let tokens: Vec<&str> = sql.split(' ').collect();
+        let word = |t: &str| -> String {
+            t.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        };
+        let mut ctes = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            let next = tokens.get(i + 1).copied().unwrap_or_default();
+            let after = tokens.get(i + 2).copied().unwrap_or_default();
+            if *t == "AS"
+                && (next.starts_with('(') || (next == "MATERIALIZED" && after.starts_with('(')))
+            {
+                ctes.push(word(tokens[i - 1]));
+            }
+        }
+        for (i, t) in tokens.iter().enumerate() {
+            let previous = if i == 0 { "" } else { tokens[i - 1] };
+            let checked = match *t {
+                "FROM" | "JOIN" | "USING" => true,
+                "INTO" => previous == "INSERT",
+                "UPDATE" => previous != "FOR" && previous != "DO",
+                _ => false,
+            };
+            if !checked {
+                continue;
+            }
+            let next = tokens.get(i + 1).copied().unwrap_or_default();
+            let ok = next.starts_with(PLACEHOLDER)
+                || next.starts_with('(')
+                || next == "LATERAL"
+                || next.to_ascii_lowercase().starts_with("unnest(")
+                || ctes.contains(&word(next));
+            assert!(ok, "{name}: `{t} {next}` names a table without the prefix");
+        }
+        for (i, _) in sql.match_indices("::regclass") {
+            let quoted = sql[..i].rsplit('\'').nth(1).unwrap_or_default();
+            assert!(
+                quoted.starts_with(PLACEHOLDER),
+                "{name}: a `::regclass` without the prefix"
+            );
+        }
+        for (i, _) in sql.match_indices("nextval('") {
+            assert!(
+                sql[i + "nextval('".len()..].starts_with(PLACEHOLDER),
+                "{name}: a sequence without the prefix"
+            );
+        }
+        let rendered = TablePrefix::DEFAULT.render(template);
+        for (i, _) in rendered.match_indices('{') {
+            let rest = &rendered[i + 1..];
+            let inner: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            assert!(
+                inner.is_empty() || !rest[inner.len()..].starts_with('}'),
+                "{name}: `{{{inner}}}` is left after rendering"
+            );
+        }
+    }
+
+    /// Every statement file under `sql/postgres/`, as `(path, text)`.
+    fn statement_files() -> Vec<(String, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sql/postgres");
+        let mut files = Vec::new();
+        for area in std::fs::read_dir(&root).unwrap() {
+            let area = area.unwrap().path();
+            for file in std::fs::read_dir(&area).unwrap() {
+                let file = file.unwrap().path();
+                let relative = file.strip_prefix(&root).unwrap().display().to_string();
+                assert!(
+                    file.extension().is_some_and(|e| e == "sql"),
+                    "{relative}: not a .sql file"
+                );
+                files.push((relative, std::fs::read_to_string(&file).unwrap()));
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// Every statement the Postgres adapters run is a file under
+    /// `sql/postgres/<area>/`, embedded by its module, that names every
+    /// table through the prefix placeholder and starts with a comment
+    /// saying what it does.
+    #[test]
+    fn every_statement_is_a_prefixed_file_the_adapters_embed() {
+        let sources = [
+            ("kv", include_str!("kv.rs")),
+            ("conversation", include_str!("conversation.rs")),
+        ];
+        let files = statement_files();
+        assert!(files.len() > 40, "{} statement files", files.len());
+        for (path, sql) in &files {
+            assert!(sql.starts_with("-- "), "{path}: starts with its comment");
+            assert_statement_is_prefixed(path, sql);
+            let (area, file) = path.split_once('/').unwrap();
+            let stem = file.trim_end_matches(".sql");
+            let (_, source) = sources
+                .iter()
+                .find(|(a, _)| *a == area)
+                .unwrap_or_else(|| panic!("{path}: no module for its area"));
+            assert!(
+                source.contains(&format!("sql/postgres/{area}/{stem}.sql"))
+                    || source.contains(&format!("statement!(\"{stem}\")")),
+                "{path}: embedded by its module"
+            );
+        }
+    }
+
+    /// The checker refuses what it must.
+    #[test]
+    fn the_prefix_check_refuses_a_bare_table() {
+        for bad in [
+            "-- x\nSELECT 1 FROM wa_kv",
+            "-- x\nWITH a AS (SELECT 1) DELETE FROM kv USING a",
+            "-- x\nINSERT INTO messages VALUES (1)",
+            "-- x\nUPDATE {prefix}kv SET v = 1 FROM other",
+            "-- x\nSELECT nextval('kv_version_seq')",
+            "-- x\nSELECT pg_advisory_xact_lock('wa_messages'::regclass::oid::int4, 0)",
+            "-- x\nSELECT 1 FROM {prefix}kv WHERE {other}",
+        ] {
+            let refused = std::panic::catch_unwind(|| assert_statement_is_prefixed("bad", bad));
+            assert!(refused.is_err(), "{bad:?} must be refused");
+        }
+        assert_statement_is_prefixed(
+            "good",
+            "-- x\nWITH lock AS MATERIALIZED (SELECT 1), t AS (SELECT 1 FROM unnest($1::text[])) \
+             UPDATE {prefix}kv AS k SET v = '{}' FROM t JOIN lock ON true \
+             WHERE k.v IN (SELECT 1 FROM {prefix}kv FOR UPDATE)",
+        );
+    }
+
+    /// The functions a migration creates, by name without the prefix, or
+    /// why it is refused: a migration only adds functions, named
+    /// `{prefix}<area>_<op>_v<n>`. Replicas of two releases run side by
+    /// side, and the previous one still calls its functions, so a change is
+    /// a new version beside the old one, never a replacement, an alteration
+    /// or a drop.
+    fn added_functions(migration: &str) -> Result<Vec<String>, String> {
+        let (outside, _) = split_function_bodies(migration);
+        let sql = words(&outside);
+        // Same length: only ASCII letters change.
+        let upper = sql.to_ascii_uppercase();
+        for refused in ["CREATE OR REPLACE", "DROP FUNCTION", "ALTER FUNCTION"] {
+            if upper.contains(refused) {
+                return Err(refused.to_owned());
+            }
+        }
+        let mut names = Vec::new();
+        for (i, _) in upper.match_indices("CREATE FUNCTION ") {
+            let rest = &sql[i + "CREATE FUNCTION ".len()..];
+            let name = rest
+                .strip_prefix(PLACEHOLDER)
+                .ok_or_else(|| format!("an unprefixed function: {rest}"))?;
+            let name: String = name
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            let (base, version) = name.rsplit_once("_v").unwrap_or_default();
+            if !(base.contains('_')
+                && !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(format!("`{name}` is not <area>_<op>_v<n>"));
+            }
+            names.push(name);
+        }
+        Ok(names)
+    }
+
+    #[test]
+    fn functions_are_only_added_under_versioned_names() {
+        let mut names = Vec::new();
+        for m in MIGRATIONS.iter() {
+            let added = added_functions(m.sql.as_str())
+                .unwrap_or_else(|why| panic!("migration {}: {why}", m.version));
+            names.extend(added);
+        }
+        assert_eq!(names, ["conversation_purge_v1", "conversation_trim_v1"]);
+        for refused in [
+            "CREATE OR REPLACE FUNCTION {prefix}conversation_purge_v1() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+            "create or replace function {prefix}conversation_purge_v1() returns int language sql as $$ SELECT 1 $$;",
+            "DROP FUNCTION {prefix}conversation_purge_v1;",
+            "ALTER FUNCTION {prefix}conversation_purge_v1() RENAME TO x;",
+            "CREATE FUNCTION conversation_purge_v2() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+            "CREATE FUNCTION {prefix}conversation_purge() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+            "CREATE FUNCTION {prefix}purge_v2() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+            "create function conversation_purge_v2() returns int language sql as $$ SELECT 1 $$;",
+        ] {
+            assert!(added_functions(refused).is_err(), "{refused}");
+        }
+        assert_eq!(
+            added_functions(
+                "-- CREATE OR REPLACE is only a word here\n\
+                 CREATE FUNCTION {prefix}conversation_purge_v2() RETURNS int LANGUAGE sql \
+                 AS $$ SELECT 1 $$;"
+            ),
+            Ok(vec!["conversation_purge_v2".to_owned()])
+        );
     }
 }

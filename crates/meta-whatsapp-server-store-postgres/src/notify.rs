@@ -17,7 +17,8 @@
 //! outside the pool the API and the webhook pipeline share (a pool of one,
 //! from the same connect options), opened with the first subscription and
 //! closed with the backend ([`PgNotifier::close`]). A notification is sent
-//! on the shared pool, after the outbox insert committed.
+//! on the shared pool, after the outbox insert committed
+//! (`sql/notify/notify.sql`); the `LISTEN` is sqlx's `PgListener`'s own.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -255,7 +256,7 @@ pub fn wakeup(payload: &str) -> Option<Wakeup> {
 #[async_trait]
 impl EventNotifier for PgNotifier {
     async fn notify(&self, wakeup: &Wakeup) -> StoreResult<()> {
-        sqlx::query("SELECT pg_notify($1, $2)")
+        sqlx::query(crate::sql::notify::NOTIFY)
             .bind(&self.shared.channel)
             .bind(payload(wakeup))
             .execute(&self.shared.pool)

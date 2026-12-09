@@ -31,6 +31,17 @@
 //! `wa_synced_contacts` and `wa_identity_links`, named and shaped like the
 //! Postgres adapter's.
 //!
+//! # Statements
+//!
+//! Every statement the stores run is a file under
+//! `crates/meta-whatsapp-adapters/sql/sqlite/` (`kv/`, `conversation/`,
+//! and `begin_write.sql`), one statement per file with a header naming its
+//! parameters, embedded with `include_str!` and rendered for the store's
+//! [`TablePrefix`] once, when the store is built (the same `{prefix}`
+//! placeholder as the migrations). Each has one fixed shape. SQLite has no
+//! stored procedures: a write of several statements is a transaction run
+//! from Rust, one statement at a time.
+//!
 //! # Concurrency
 //!
 //! Every write is one transaction begun with `BEGIN IMMEDIATE`: it takes
@@ -68,6 +79,21 @@
 //! per store, whatever the number (`OPEN_QUESTIONS.md` #33). Ids unique per
 //! number would drop the index, with no change of key.
 
+/// One of the SQLite adapters' statement templates,
+/// `crates/meta-whatsapp-adapters/sql/sqlite/<path>.sql`, embedded at
+/// compile time. Its tables are named `{prefix}…`: render it with
+/// [`TablePrefix::render`].
+macro_rules! template {
+    ($path:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/sql/sqlite/",
+            $path,
+            ".sql"
+        ))
+    };
+}
+
 mod conversation;
 mod kv;
 
@@ -90,9 +116,6 @@ use time::OffsetDateTime;
 pub use super::TablePrefix;
 pub use conversation::SqliteConversationStore;
 pub use kv::SqliteKvStore;
-
-/// The placeholder the migration files use for the table prefix.
-const PLACEHOLDER: &str = "{prefix}";
 
 /// The migrations: `(version, description, template)`. sqlx records each
 /// one's checksum: an edit to a released one makes `migrate` refuse every
@@ -165,7 +188,7 @@ fn migrations(prefix: &TablePrefix) -> Vec<Migration> {
         .map(|(version, description, sql)| {
             // Safe to splice: the prefix is validated (see `TablePrefix`)
             // and the rest is this crate's own SQL.
-            let sql = AssertSqlSafe(sql.replace(PLACEHOLDER, prefix.as_str()));
+            let sql = AssertSqlSafe(prefix.render(sql));
             Migration::new(
                 *version,
                 (*description).into(),
@@ -177,9 +200,11 @@ fn migrations(prefix: &TablePrefix) -> Vec<Migration> {
         .collect()
 }
 
-/// The statement every write transaction begins with: SQLite's write lock
-/// first, so that what a write reads cannot change before it commits.
-const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
+/// The statement every write transaction begins with
+/// (`sql/sqlite/begin_write.sql`, `BEGIN IMMEDIATE`): SQLite's write lock
+/// first, so that what a write reads cannot change before it commits. It
+/// names no table: nothing to render.
+const BEGIN_WRITE: &str = template!("begin_write");
 
 /// Wrap a sqlx (or migration) failure as the opaque storage leaf.
 fn backend(error: impl std::error::Error + Send + Sync + 'static) -> StorageError {
@@ -247,6 +272,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+    use crate::store::table_prefix::PLACEHOLDER;
 
     /// The checksum sqlx records for each migration under the default
     /// prefix (SHA-384 of its SQL as `migrate` runs it). An edit to a
@@ -322,6 +348,93 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every file under `sql/sqlite/`, as `(path relative to it, text)`.
+    fn templates() -> Vec<(String, String)> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, root, out);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().to_str().unwrap();
+                    out.push((
+                        relative.replace('\\', "/"),
+                        std::fs::read_to_string(&path).unwrap(),
+                    ));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sql/sqlite");
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out);
+        out.sort();
+        out
+    }
+
+    /// Every statement template names every table through the prefix
+    /// placeholder (a CTE of its own aside), holds one statement under a
+    /// `--` header, and leaves no placeholder once rendered; every one is
+    /// embedded by a store (none is left behind by a refactor).
+    #[test]
+    fn every_statement_template_is_prefixed_and_used() {
+        let templates = templates();
+        assert!(templates.len() > 50, "{}", templates.len());
+        let sources = [
+            include_str!("mod.rs"),
+            include_str!("kv.rs"),
+            include_str!("conversation.rs"),
+        ]
+        .concat();
+        let prefix = TablePrefix::new("tenant_x_").unwrap();
+        for (path, text) in &templates {
+            let name = path
+                .strip_suffix(".sql")
+                .unwrap_or_else(|| panic!("{path}: not a .sql file"));
+            assert!(
+                sources.contains(&format!("template!(\"{name}\")")),
+                "{path} is embedded by no store"
+            );
+            assert!(text.starts_with("-- "), "{path}: no header comment");
+            let code: String = text
+                .lines()
+                .map(|line| line.split("--").next().unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                !code.trim_end().contains(';'),
+                "{path}: one statement per file"
+            );
+            let tokens: Vec<&str> = code.split_whitespace().collect();
+            for pair in tokens.windows(3) {
+                let [before, keyword, table] = pair else {
+                    unreachable!()
+                };
+                let names_a_table = matches!(*keyword, "FROM" | "INTO" | "JOIN" | "TABLE")
+                    || (*keyword == "UPDATE" && *before != "DO");
+                if !names_a_table || table.starts_with('(') {
+                    continue;
+                }
+                let cte = format!("WITH {table} AS");
+                assert!(
+                    table.starts_with(PLACEHOLDER) || code.contains(&cte),
+                    "{path}: `{keyword} {table}` does not name the table through the prefix"
+                );
+            }
+            let rendered = prefix.render(text);
+            assert!(!rendered.contains(PLACEHOLDER), "{path}");
+            let leftover = rendered.match_indices('{').find(|(i, _)| {
+                let rest = &rendered[i + 1..];
+                let ident = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                ident > 0 && rest[ident..].starts_with('}')
+            });
+            assert_eq!(leftover, None, "{path}: a placeholder is left");
+        }
+        // Statements only: the schema is the migrations'.
+        assert!(templates.iter().all(|(_, text)| !text.contains("CREATE ")));
     }
 
     #[test]

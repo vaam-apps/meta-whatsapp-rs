@@ -12,6 +12,51 @@ matrix, [docs/parity.md](docs/parity.md) and
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) for the decisions (all but one
 decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
 
+### Changed (SQL in `.sql` files)
+
+- **The SQLite adapters' statements are `.sql` files**:
+  `SqliteKvStore` and `SqliteConversationStore` run the 58 statements under
+  `crates/meta-whatsapp-adapters/sql/sqlite/` (`kv/`, `conversation/` and
+  its `erase/`, `purge/`, `trim/`, and `begin_write.sql`), one per file,
+  embedded with `include_str!` and rendered for the store's `TablePrefix`
+  once at construction; no SQL text is left in their Rust. SQLite has no
+  stored procedures: the write transactions (`BEGIN IMMEDIATE`) still chain
+  the statements from Rust, unchanged, and no migration is added. A test
+  checks that every file names its tables through `{prefix}`, holds one
+  statement, leaves no placeholder once rendered and is embedded by a
+  store. No behaviour changes.
+- **The Postgres adapters' statements are `.sql` files**:
+  `PostgresKvStore` and `PostgresConversationStore` run statements from
+  `crates/meta-whatsapp-adapters/sql/postgres/{kv,conversation}/*.sql`,
+  one per operation and page shape, embedded with `include_str!` and
+  rendered for the `TablePrefix` once per store; no SQL text is built in
+  Rust any more (the variable shapes were already arrays or fixed
+  alternatives). **Migration 5** (`conversation functions`) adds
+  `<prefix>conversation_purge_v1(timestamptz, text)` and
+  `<prefix>conversation_trim_v1(bigint, text)`, which `purge_before` and
+  `trim_conversations` now call: one round trip instead of four, the same
+  purge lock taken first, the same statements. It changes no table; an
+  instance of the previous revision keeps working beside it, but its
+  `migrate` refuses the migrated database (`VersionMissing(5)`). The
+  function names are stable identifiers (a change is a `_v2`), confirmed
+  by the owner on 2026-12-09.
+- **`meta-whatsapp-server-store-postgres`: every statement is a file** of
+  its `sql/<area>/<operation>.sql`, embedded with `include_str!` (no SQL
+  text, `format!` or column-list constant left in its Rust), and the
+  `doctor` command's existence check is `meta-whatsapp-server`'s
+  `sql/doctor/table_exists.sql`. Migration 12 (`store functions`) adds
+  seven functions, each one call for what a transaction ran one round
+  trip at a time, with the same statements, order, locks, answers and
+  error classes: `wa_server_tenant_delete_v1`,
+  `wa_server_idempotency_claim_v1` and
+  `wa_server_admin_idempotency_claim_v1`, `wa_server_event_insert_v1`
+  (the outbox insert, its 2 s `lock_timeout` a setting of the function),
+  `wa_server_webhook_endpoint_create_v1`, `wa_server_webhook_fan_out_v1`
+  and `wa_server_webhook_settle_v1` (stable identifiers, confirmed by
+  the owner on 2026-12-09). The expand-only check now searches only trigger
+  functions' bodies and the statements, and allows `CREATE FUNCTION
+  wa_server_<area>_<op>_v<n>`, never `CREATE OR REPLACE` or `DROP`.
+
 ### Changed (CrateStack 0.23)
 
 - **CrateStack 0.17.2 → 0.23.1** (roadmap S12's upgrade path): every

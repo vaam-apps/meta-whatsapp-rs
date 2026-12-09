@@ -466,7 +466,7 @@ async fn live_postgres_migrate_is_idempotent_under_concurrency() {
     }
     postgres::migrate(&db.pool).await.unwrap();
     assert_eq!(db.table_names().await, DEFAULT_TABLES);
-    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4]);
+    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4, 5]);
     assert_eq!(db.content_columns().await, LOSSLESS_CONTENT_COLUMNS);
 }
 
@@ -559,6 +559,96 @@ async fn migrate_like_b66972c(pool: &PgPool) -> Result<(), sqlx::migrate::Migrat
     migrator.run(pool).await
 }
 
+/// The four migrations of the revision before migration 5 (d39be55), as
+/// its `migrate` ran them.
+async fn migrate_like_d39be55(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    use sqlx::SqlSafeStr;
+    use sqlx::migrate::{Migration, MigrationType, Migrator};
+    let old = [
+        (1, "kv", include_str!("../migrations/0001_kv.sql")),
+        (
+            2,
+            "conversations",
+            include_str!("../migrations/0002_conversations.sql"),
+        ),
+        (
+            3,
+            "lossless content",
+            include_str!("../migrations/0003_lossless_content.sql"),
+        ),
+        (
+            4,
+            "conversation records",
+            include_str!("../migrations/0004_conversation_records.sql"),
+        ),
+    ]
+    .into_iter()
+    .map(|(version, description, sql)| {
+        Migration::new(
+            version,
+            description.into(),
+            MigrationType::Simple,
+            AssertSqlSafe(sql.replace("{prefix}", "wa_")).into_sql_str(),
+            false,
+        )
+    })
+    .collect();
+    let mut migrator = Migrator::with_migrations(old);
+    migrator.dangerous_set_table_name("wa_sqlx_migrations");
+    migrator.run(pool).await
+}
+
+/// Migration 5 adds the purge and trim functions and nothing else: a
+/// database the previous revision (d39be55) migrated keeps its tables
+/// and columns, gets the functions under their documented signatures,
+/// and the previous revision's `migrate` then refuses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_postgres_migration_5_adds_the_functions_only() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    migrate_like_d39be55(&db.pool).await.unwrap();
+    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4]);
+    let columns = |pool: PgPool, schema: String| async move {
+        let columns: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT table_name::text, column_name::text, data_type::text \
+             FROM information_schema.columns WHERE table_schema = $1 \
+             ORDER BY table_name, column_name",
+        )
+        .bind(schema)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        columns
+    };
+    let before = columns(db.pool.clone(), db.schema.clone()).await;
+    let runs = (0..3).map(|_| postgres::migrate(&db.pool));
+    for result in futures::future::join_all(runs).await {
+        result.unwrap();
+    }
+    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4, 5]);
+    assert_eq!(db.table_names().await, DEFAULT_TABLES);
+    assert_eq!(columns(db.pool.clone(), db.schema.clone()).await, before);
+    for signature in [
+        "wa_conversation_purge_v1(timestamptz, text)",
+        "wa_conversation_trim_v1(bigint, text)",
+    ] {
+        let found: bool = sqlx::query_scalar("SELECT to_regprocedure($1) IS NOT NULL")
+            .bind(signature)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert!(found, "{signature}");
+    }
+    assert!(
+        matches!(
+            migrate_like_d39be55(&db.pool).await,
+            Err(sqlx::migrate::MigrateError::VersionMissing(5))
+        ),
+        "the previous revision's migrate refuses the upgraded database"
+    );
+}
+
 /// Migration 4 adds tables, indexes and a column: a database the previous
 /// revision (b66972c) wrote keeps its rows, which get their sender (but
 /// one whose payload holds U+0000), that revision's `append` (which takes
@@ -607,7 +697,7 @@ async fn live_postgres_migration_4_keeps_the_previous_revision_working() {
     for result in futures::future::join_all(runs).await {
         result.unwrap();
     }
-    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4]);
+    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4, 5]);
     assert_eq!(db.table_names().await, DEFAULT_TABLES);
     let senders: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT id, sender FROM wa_messages ORDER BY id")
@@ -1059,7 +1149,7 @@ async fn live_postgres_upgrade_keeps_existing_content_and_stops_old_writers() {
     for result in futures::future::join_all(runs).await {
         result.unwrap();
     }
-    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4]);
+    assert_eq!(db.applied_migrations().await, [1, 2, 3, 4, 5]);
     assert_eq!(db.content_columns().await, LOSSLESS_CONTENT_COLUMNS);
 
     let store = PostgresConversationStore::new(db.pool.clone());

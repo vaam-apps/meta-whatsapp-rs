@@ -29,6 +29,13 @@
 //!   both statements and an append is either ranked or kept.
 //! - `identities` walks the synced contacts and the links of one number in
 //!   one read transaction, a snapshot of the store.
+//!
+//! The statements are the files under
+//! `crates/meta-whatsapp-adapters/sql/sqlite/conversation/` (one per file:
+//! `erase/`, `purge/` and `trim/` hold those of `erase_all`,
+//! `purge_before` and `trim_conversations`), rendered for the store's
+//! prefix once, at construction. The transactions above chain them from
+//! here: SQLite has no stored procedures.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -80,20 +87,8 @@ impl fmt::Debug for SqliteConversationStore {
     }
 }
 
-const MESSAGE_COLUMNS: &str = "id, phone_number_id, contact, direction, kind_utf8, text_utf8, \
-     payload_json, status, ts, status_at, error_json";
-
-const SUMMARY_COLUMNS: &str =
-    "phone_number_id, contact, last_message_at, last_inbound_at, last_text_utf8, unread";
-
-const WINDOW_EVENT_COLUMNS: &str = "phone_number_id, id, contact, kind, ts";
-
-const OWNER_COLUMNS: &str = "owner, role, app_id, since";
-
-const CONTACT_COLUMNS: &str = "phone_number_id, contact, full_name_utf8, first_name_utf8, \
-     phone_number, user_id, parent_user_id, username_utf8, synced_at";
-
-/// The statements, rendered once per store with its prefix.
+/// The statements (`sql/sqlite/conversation/**/*.sql`), rendered once per
+/// store with its prefix.
 struct Sql {
     insert: Arc<str>,
     summarize: Arc<str>,
@@ -123,7 +118,6 @@ struct Sql {
     identity_links: Arc<str>,
     naming_contacts: Arc<str>,
     erase_messages: Arc<str>,
-    erase_conversation: Arc<str>,
     erase_window_events: Arc<str>,
     erase_owner: Arc<str>,
     erase_keyed_contact: Arc<str>,
@@ -136,7 +130,11 @@ struct Sql {
     delete_message: Arc<str>,
     latest_remaining: Arc<str>,
     resummarize: Arc<str>,
-    drop_summary: Arc<str>,
+    /// A conversation's summary deleted: by an erasure, or when no message
+    /// is left.
+    delete_summary: Arc<str>,
+    /// `purge_before`: messages, conversations, window events, thread
+    /// owners, contact removals.
     purge: [Arc<str>; 5],
     /// `trim_conversations`: the summaries, then the messages, of every
     /// number (`[0]`) or of one (`[1]`).
@@ -144,279 +142,69 @@ struct Sql {
 }
 
 impl Sql {
-    #[allow(clippy::too_many_lines)] // one statement per field
     fn new(prefix: &TablePrefix) -> Self {
-        let messages = prefix.table("messages");
-        let conversations = prefix.table("conversations");
-        let window_events = prefix.table("window_events");
-        let owners = prefix.table("thread_owners");
-        let contacts = prefix.table("synced_contacts");
-        let links = prefix.table("identity_links");
-        let arc = |s: String| -> Arc<str> { Arc::from(s) };
-        let newer = "(excluded.last_message_at, excluded.last_message_id) \
-                     > (last_message_at, last_message_id)";
-        // `?2` is the business number, or NULL for every number.
-        let scope = "(?2 IS NULL OR phone_number_id = ?2)";
+        let render = |template: &str| -> Arc<str> { Arc::from(prefix.render(template)) };
         Self {
-            // A conflict on the key or on the id alone (today's rule):
-            // nothing is written.
-            insert: arc(format!(
-                "INSERT INTO {messages} (id, phone_number_id, contact, direction, kind_utf8, \
-                   text_utf8, payload_json, status, ts, status_at, error_json, sender) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
-                 ON CONFLICT DO NOTHING"
-            )),
-            // `?6` / `?7`: what the row adds to the window and the unread
-            // count (NULL and 0 but for a live inbound message).
-            summarize: arc(format!(
-                "INSERT INTO {conversations} (phone_number_id, contact, last_message_at, \
-                   last_message_id, last_text_utf8, last_inbound_at, unread) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   last_message_at = CASE WHEN {newer} THEN excluded.last_message_at \
-                     ELSE last_message_at END, \
-                   last_message_id = CASE WHEN {newer} THEN excluded.last_message_id \
-                     ELSE last_message_id END, \
-                   last_text_utf8 = CASE WHEN {newer} THEN excluded.last_text_utf8 \
-                     ELSE last_text_utf8 END, \
-                   last_inbound_at = CASE WHEN excluded.last_inbound_at IS NULL THEN last_inbound_at \
-                     WHEN last_inbound_at IS NULL THEN excluded.last_inbound_at \
-                     ELSE max(last_inbound_at, excluded.last_inbound_at) END, \
-                   unread = unread + excluded.unread"
-            )),
-            status_get: arc(format!(
-                "SELECT status, direction FROM {messages} WHERE phone_number_id = ?1 AND id = ?2"
-            )),
-            status_set: arc(format!(
-                "UPDATE {messages} SET status = ?3, status_at = ?4, \
-                   error_json = COALESCE(?5, error_json) \
-                 WHERE phone_number_id = ?1 AND id = ?2"
-            )),
-            // `?6`: the placeholder kind, as bytes; `?7`: the `deleted`
-            // status, which a placeholder is never filled in.
-            fill: arc(format!(
-                "UPDATE {messages} SET kind_utf8 = ?3, text_utf8 = ?4, payload_json = ?5 \
-                 WHERE phone_number_id = ?1 AND id = ?2 AND kind_utf8 = ?6 AND status <> ?7 \
-                 RETURNING contact"
-            )),
-            fill_preview: arc(format!(
-                "UPDATE {conversations} SET last_text_utf8 = ?4 \
-                 WHERE phone_number_id = ?1 AND contact = ?2 AND last_message_id = ?3"
-            )),
-            messages: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 \
-                 ORDER BY ts DESC, id DESC LIMIT ?3"
-            )),
-            messages_before: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 AND (ts, id) < (?4, ?5) \
-                 ORDER BY ts DESC, id DESC LIMIT ?3"
-            )),
-            conversations: arc(format!(
-                "SELECT {SUMMARY_COLUMNS} FROM {conversations} \
-                 WHERE phone_number_id = ?1 \
-                 ORDER BY last_message_at DESC, contact DESC LIMIT ?2"
-            )),
-            conversations_before: arc(format!(
-                "SELECT {SUMMARY_COLUMNS} FROM {conversations} \
-                 WHERE phone_number_id = ?1 AND (last_message_at, contact) < (?3, ?4) \
-                 ORDER BY last_message_at DESC, contact DESC LIMIT ?2"
-            )),
-            mark_read: arc(format!(
-                "UPDATE {conversations} SET unread = 0 WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            last_inbound_at: arc(format!(
-                "SELECT last_inbound_at FROM {conversations} \
-                 WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            message: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} WHERE phone_number_id = ?1 AND id = ?2"
-            )),
-            window_event: arc(format!(
-                "INSERT INTO {window_events} ({WINDOW_EVENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT DO NOTHING"
-            )),
-            window_events: arc(format!(
-                "SELECT {WINDOW_EVENT_COLUMNS} FROM {window_events} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 \
-                 ORDER BY ts DESC, id DESC LIMIT ?3"
-            )),
-            window_events_before: arc(format!(
-                "SELECT {WINDOW_EVENT_COLUMNS} FROM {window_events} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 AND (ts, id) < (?4, ?5) \
-                 ORDER BY ts DESC, id DESC LIMIT ?3"
-            )),
-            // The update applies only when the stored record is not later.
-            set_owner: arc(format!(
-                "INSERT INTO {owners} (phone_number_id, contact, {OWNER_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   owner = excluded.owner, role = excluded.role, app_id = excluded.app_id, \
-                   since = excluded.since \
-                 WHERE excluded.since >= since"
-            )),
-            owner: arc(format!(
-                "SELECT {OWNER_COLUMNS} FROM {owners} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            // A removal counts as stored: an older `add` is refused.
-            put_contact: arc(format!(
-                "INSERT INTO {contacts} ({CONTACT_COLUMNS}, removed) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   full_name_utf8 = excluded.full_name_utf8, \
-                   first_name_utf8 = excluded.first_name_utf8, \
-                   phone_number = excluded.phone_number, user_id = excluded.user_id, \
-                   parent_user_id = excluded.parent_user_id, \
-                   username_utf8 = excluded.username_utf8, synced_at = excluded.synced_at, \
-                   removed = 0 \
-                 WHERE excluded.synced_at >= synced_at"
-            )),
-            contact_state: arc(format!(
-                "SELECT synced_at, removed FROM {contacts} \
-                 WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            // The removal's key and time, nothing of the contact.
-            remove_contact: arc(format!(
-                "INSERT INTO {contacts} (phone_number_id, contact, synced_at, removed) \
-                 VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   full_name_utf8 = NULL, first_name_utf8 = NULL, phone_number = NULL, \
-                   user_id = NULL, parent_user_id = NULL, username_utf8 = NULL, \
-                   synced_at = excluded.synced_at, removed = 1"
-            )),
-            contact: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 AND removed = 0"
-            )),
-            contacts: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = ?1 AND removed = 0 ORDER BY contact LIMIT ?2"
-            )),
-            contacts_after: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = ?1 AND contact > ?3 AND removed = 0 \
-                 ORDER BY contact LIMIT ?2"
-            )),
-            link_identity: arc(format!(
-                "INSERT INTO {links} (phone_number_id, previous, current, ts) \
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING"
-            )),
-            identity_links: arc(format!(
-                "SELECT phone_number_id, previous, current, ts FROM {links} \
-                 WHERE phone_number_id = ?1 AND (previous = ?2 OR current = ?2) \
-                 ORDER BY ts, previous, current"
-            )),
-            // The synced contacts (not kept removals) naming `?2` by any of
-            // their four ids.
-            naming_contacts: arc(format!(
-                "SELECT contact, user_id, parent_user_id, phone_number FROM {contacts} \
-                 WHERE phone_number_id = ?1 AND removed = 0 \
-                   AND (contact = ?2 OR user_id = ?2 OR parent_user_id = ?2 OR phone_number = ?2)"
-            )),
-            erase_messages: arc(format!(
-                "DELETE FROM {messages} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            erase_conversation: arc(format!(
-                "DELETE FROM {conversations} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            erase_window_events: arc(format!(
-                "DELETE FROM {window_events} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            erase_owner: arc(format!(
-                "DELETE FROM {owners} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            erase_keyed_contact: arc(format!(
-                "DELETE FROM {contacts} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            erase_naming_contacts: arc(format!(
-                "DELETE FROM {contacts} WHERE phone_number_id = ?1 \
-                   AND (user_id = ?2 OR parent_user_id = ?2 OR phone_number = ?2)"
-            )),
-            erase_links: arc(format!(
-                "DELETE FROM {links} WHERE phone_number_id = ?1 AND (previous = ?2 OR current = ?2)"
-            )),
-            sent_by: arc(format!(
-                "SELECT id, contact FROM {messages} WHERE phone_number_id = ?1 AND sender = ?2"
-            )),
-            is_latest: arc(format!(
-                "SELECT EXISTS (SELECT 1 FROM {conversations} \
-                   WHERE phone_number_id = ?1 AND contact = ?2 AND last_message_id = ?3)"
-            )),
-            // `?3`: `StoredMessage::ERASED`'s bytes.
-            redact: arc(format!(
-                "UPDATE {messages} SET kind_utf8 = ?3, text_utf8 = NULL, payload_json = '{{}}', \
-                   error_json = NULL, sender = NULL \
-                 WHERE phone_number_id = ?1 AND id = ?2"
-            )),
-            clear_preview: arc(format!(
-                "UPDATE {conversations} SET last_text_utf8 = NULL \
-                 WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            delete_message: arc(format!(
-                "DELETE FROM {messages} WHERE phone_number_id = ?1 AND id = ?2"
-            )),
-            // `?3`: `StoredMessage::REVOKED`'s bytes: a tombstone is never
-            // the summary's.
-            latest_remaining: arc(format!(
-                "SELECT ts, id, text_utf8 FROM {messages} \
-                 WHERE phone_number_id = ?1 AND contact = ?2 AND kind_utf8 <> ?3 \
-                 ORDER BY ts DESC, id DESC LIMIT 1"
-            )),
-            resummarize: arc(format!(
-                "UPDATE {conversations} SET last_message_at = ?3, last_message_id = ?4, \
-                   last_text_utf8 = ?5 \
-                 WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            drop_summary: arc(format!(
-                "DELETE FROM {conversations} WHERE phone_number_id = ?1 AND contact = ?2"
-            )),
-            trim: [
-                trim_sql(&messages, &conversations, "?2 IS NULL"),
-                trim_sql(&messages, &conversations, "phone_number_id = ?2"),
-            ],
+            insert: render(template!("conversation/insert")),
+            summarize: render(template!("conversation/summarize")),
+            status_get: render(template!("conversation/status_get")),
+            status_set: render(template!("conversation/status_set")),
+            fill: render(template!("conversation/fill")),
+            fill_preview: render(template!("conversation/fill_preview")),
+            messages: render(template!("conversation/messages")),
+            messages_before: render(template!("conversation/messages_before")),
+            conversations: render(template!("conversation/conversations")),
+            conversations_before: render(template!("conversation/conversations_before")),
+            mark_read: render(template!("conversation/mark_read")),
+            last_inbound_at: render(template!("conversation/last_inbound_at")),
+            message: render(template!("conversation/message")),
+            window_event: render(template!("conversation/record_window_event")),
+            window_events: render(template!("conversation/window_events")),
+            window_events_before: render(template!("conversation/window_events_before")),
+            set_owner: render(template!("conversation/set_thread_owner")),
+            owner: render(template!("conversation/thread_owner")),
+            put_contact: render(template!("conversation/put_contact")),
+            contact_state: render(template!("conversation/contact_state")),
+            remove_contact: render(template!("conversation/remove_contact")),
+            contact: render(template!("conversation/contact")),
+            contacts: render(template!("conversation/contacts")),
+            contacts_after: render(template!("conversation/contacts_after")),
+            link_identity: render(template!("conversation/link_identity")),
+            identity_links: render(template!("conversation/identity_links")),
+            naming_contacts: render(template!("conversation/naming_contacts")),
+            erase_messages: render(template!("conversation/erase/messages")),
+            erase_window_events: render(template!("conversation/erase/window_events")),
+            erase_owner: render(template!("conversation/erase/thread_owner")),
+            erase_keyed_contact: render(template!("conversation/erase/keyed_contact")),
+            erase_naming_contacts: render(template!("conversation/erase/naming_contacts")),
+            erase_links: render(template!("conversation/erase/links")),
+            sent_by: render(template!("conversation/sent_by")),
+            is_latest: render(template!("conversation/is_latest")),
+            redact: render(template!("conversation/redact")),
+            clear_preview: render(template!("conversation/clear_preview")),
+            delete_message: render(template!("conversation/delete_message")),
+            latest_remaining: render(template!("conversation/latest_remaining")),
+            resummarize: render(template!("conversation/resummarize")),
+            delete_summary: render(template!("conversation/delete_summary")),
             purge: [
-                arc(format!("DELETE FROM {messages} WHERE ts < ?1 AND {scope}")),
-                arc(format!(
-                    "DELETE FROM {conversations} WHERE last_message_at < ?1 AND {scope}"
-                )),
-                arc(format!(
-                    "DELETE FROM {window_events} WHERE ts < ?1 AND {scope}"
-                )),
-                arc(format!("DELETE FROM {owners} WHERE since < ?1 AND {scope}")),
-                arc(format!(
-                    "DELETE FROM {contacts} WHERE removed = 1 AND synced_at < ?1 AND {scope}"
-                )),
+                render(template!("conversation/purge/messages")),
+                render(template!("conversation/purge/conversations")),
+                render(template!("conversation/purge/window_events")),
+                render(template!("conversation/purge/thread_owners")),
+                render(template!("conversation/purge/contact_removals")),
+            ],
+            trim: [
+                [
+                    render(template!("conversation/trim/all_conversations")),
+                    render(template!("conversation/trim/all_messages")),
+                ],
+                [
+                    render(template!("conversation/trim/number_conversations")),
+                    render(template!("conversation/trim/number_messages")),
+                ],
             ],
         }
     }
-}
-
-/// `trim_conversations`' two statements over the rows `scope` selects
-/// (`?2` the number, or NULL for every number), `?1` the rows each
-/// conversation keeps: each conversation's rows ranked newest first by
-/// `(ts, id)`, the history's order (`wa_messages_conversation_idx`), then
-/// the summaries whose latest message ranks beyond the cap deleted, then
-/// those messages. Summaries first: their ranking must see the rows before
-/// they go. One number's scope reads that number's range of the index.
-fn trim_sql(messages: &str, conversations: &str, scope: &str) -> [Arc<str>; 2] {
-    let ranked = format!(
-        "ranked AS (SELECT phone_number_id, contact, id, row_number() OVER ( \
-           PARTITION BY phone_number_id, contact ORDER BY ts DESC, id DESC) AS n \
-         FROM {messages} WHERE {scope})"
-    );
-    [
-        Arc::from(format!(
-            "WITH {ranked} DELETE FROM {conversations} \
-             WHERE (phone_number_id, contact, last_message_id) IN \
-               (SELECT phone_number_id, contact, id FROM ranked WHERE n > ?1)"
-        )),
-        Arc::from(format!(
-            "WITH {ranked} DELETE FROM {messages} \
-             WHERE (phone_number_id, id) IN \
-               (SELECT phone_number_id, id FROM ranked WHERE n > ?1)"
-        )),
-    ]
 }
 
 impl SqliteConversationStore {
@@ -616,7 +404,7 @@ impl SqliteConversationStore {
                     .map_err(backend)?;
             }
             None => {
-                Self::run2(tx, &self.sql.drop_summary, phone_number_id, contact).await?;
+                Self::run2(tx, &self.sql.delete_summary, phone_number_id, contact).await?;
             }
         }
         Ok(())
@@ -1272,7 +1060,7 @@ impl ConversationStore for SqliteConversationStore {
             erased.messages +=
                 Self::run2(&mut tx, &sql.erase_messages, phone_number_id, id).await?;
             erased.conversations +=
-                Self::run2(&mut tx, &sql.erase_conversation, phone_number_id, id).await?;
+                Self::run2(&mut tx, &sql.delete_summary, phone_number_id, id).await?;
             erased.window_events +=
                 Self::run2(&mut tx, &sql.erase_window_events, phone_number_id, id).await?;
             erased.thread_owners +=

@@ -6,7 +6,15 @@
 //! Every query is a runtime query on the sqlx the facade re-exports
 //! (`meta_whatsapp_rs::adapters::store::postgres::sqlx`), so building never
 //! needs a database. Times come from the database server's `now()`, like
-//! the library's stores.
+//! the library's stores. Each statement is a file of this crate's `sql/`
+//! (`crate::sql`: `tenants/`, `keys/`, `bindings/`, `signup/`, `vault/`,
+//! `idempotency/`, `leader/`, `migrate/`, `health/`), each file's header
+//! saying what it does. A deletion of a tenant
+//! (`wa_server_tenant_delete_v1`) and an idempotency claim
+//! (`wa_server_idempotency_claim_v1`, `wa_server_admin_idempotency_claim_v1`)
+//! are one call each of a function of migration 12
+//! (`migrations/0012_store_functions.sql`), which runs the statements
+//! their transactions ran, in the same order and with the same locks.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -19,6 +27,8 @@ use meta_whatsapp_rs::adapters::store::postgres::sqlx::postgres::PgRow;
 use meta_whatsapp_rs::adapters::store::postgres::sqlx::{
     self, PgPool, Postgres, Row, SqlSafeStr, Transaction,
 };
+
+use crate::sql;
 use meta_whatsapp_rs::adapters::store::postgres::{self as library};
 use meta_whatsapp_rs::adapters::store::{PostgresConversationStore, PostgresKvStore};
 use meta_whatsapp_rs::core::error::StorageError;
@@ -105,6 +115,12 @@ const MIGRATION_FILES: &[(i64, &str, &str)] = &[
         "webhook endpoint tenants",
         include_str!("../migrations/0011_webhook_endpoint_tenants.sql"),
     ),
+    // The store's functions: its transactions, one call each.
+    (
+        12,
+        "store functions",
+        include_str!("../migrations/0012_store_functions.sql"),
+    ),
 ];
 
 /// The advisory lock a housekeeping round runs under: the key of the
@@ -150,13 +166,13 @@ pub fn migrations() -> Vec<Migration> {
 /// connections (one holds the lock).
 pub async fn migrate(pool: &PgPool) -> StoreResult<()> {
     let mut lock = pool.acquire().await.map_err(backend)?;
-    sqlx::query("SELECT pg_advisory_lock($1)")
+    sqlx::query(sql::migrate::LOCK)
         .bind(MIGRATION_LOCK)
         .execute(&mut *lock)
         .await
         .map_err(backend)?;
     let result = run_migrations(pool).await;
-    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
+    let unlocked = sqlx::query(sql::migrate::UNLOCK)
         .bind(MIGRATION_LOCK)
         .execute(&mut *lock)
         .await;
@@ -225,9 +241,8 @@ fn tenant_row(row: &PgRow) -> StoreResult<Tenant> {
     })
 }
 
-const KEY_COLUMNS: &str = "key_id, secret_sha256, kind, tenant_id, all_tenants, allowed_tenants, \
-     scopes, name, created_at, expires_at, revoked_at, last_used_at";
-
+/// A key's row, as every statement of `sql/keys/` that returns one
+/// selects it.
 fn key_row(row: &PgRow) -> StoreResult<ApiKeyRecord> {
     let digest: Vec<u8> = get(row, "secret_sha256")?;
     let secret_sha256: [u8; 32] = digest.try_into().map_err(|_| corrupt("secret_sha256"))?;
@@ -272,10 +287,8 @@ fn key_row(row: &PgRow) -> StoreResult<ApiKeyRecord> {
     })
 }
 
-/// The columns of a WABA's binding, as [`waba_row`] reads them.
-const WABA_COLUMNS: &str = "waba_id, tenant_id, credit_allocation_id, attached_at, generation, \
-     previous_tenant_unbound_at";
-
+/// A WABA's binding, as `sql/bindings/waba.sql`, `all_wabas.sql` and
+/// `wabas.sql` select it.
 fn waba_row(row: &PgRow) -> StoreResult<WabaBinding> {
     Ok(WabaBinding {
         waba_id: WabaId::new_unchecked(get::<String>(row, "waba_id")?),
@@ -287,45 +300,10 @@ fn waba_row(row: &PgRow) -> StoreResult<WabaBinding> {
     })
 }
 
-/// Delete the binding of the WABA `$1` matching `condition` (over its
-/// columns, the WABA's `$1` and further parameters), its numbers with it
-/// (ON DELETE CASCADE), and leave its tombstone in the same statement:
-/// the tenant it was unbound from, now, and the binding's
-/// `previous_tenant_unbound_at` (roadmap S2b). Each number's tombstone
-/// (roadmap M2h) is left by migration 5's trigger,
-/// `wa_server_numbers_released`, in the same statement: for every row
-/// deleted from `wa_server_numbers` (this cascade, a binding that no
-/// longer lists it, and the same deletions by a replica of the previous
-/// release during a rolling deploy, which writes no tombstone of its own),
-/// the tenant, now, and its `previous_tenant_released_at` replace the
-/// tombstone the number had. Answers how many bindings went (0 or 1).
-fn unbind_sql(condition: &str) -> String {
-    format!(
-        "WITH gone AS ( \
-           DELETE FROM wa_server_wabas WHERE waba_id = $1 {condition} \
-           RETURNING waba_id, tenant_id, previous_tenant_unbound_at \
-         ), kept AS ( \
-           INSERT INTO wa_server_waba_tombstones \
-             (waba_id, tenant_id, unbound_at, previous_tenant_unbound_at) \
-           SELECT waba_id, tenant_id, now(), previous_tenant_unbound_at FROM gone \
-           ON CONFLICT (waba_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, \
-             unbound_at = EXCLUDED.unbound_at, \
-             previous_tenant_unbound_at = EXCLUDED.previous_tenant_unbound_at \
-           RETURNING 1 \
-         ) \
-         SELECT count(*) FROM gone"
-    )
-}
-
-/// The columns of a number's binding, as [`number_row`] reads them, from
-/// `wa_server_numbers n`: a row written before migration 5 has no
+/// A number's binding, as `sql/bindings/number.sql`, `waba_numbers.sql`
+/// and `numbers.sql` select it: a row written before migration 5 has no
 /// `attached_at` of its own, and reads its WABA's (when the binding that
 /// lists it began).
-const NUMBER_COLUMNS: &str = "n.phone_number_id, n.waba_id, n.tenant_id, n.status, n.updated_at, \
-     COALESCE(n.attached_at, (SELECT w.attached_at FROM wa_server_wabas w \
-       WHERE w.waba_id = n.waba_id)) AS attached_at, \
-     n.previous_tenant_released_at";
-
 fn number_row(row: &PgRow) -> StoreResult<NumberBinding> {
     Ok(NumberBinding {
         phone_number_id: PhoneNumberId::new_unchecked(get::<String>(row, "phone_number_id")?),
@@ -339,10 +317,8 @@ fn number_row(row: &PgRow) -> StoreResult<NumberBinding> {
     })
 }
 
-/// The columns of a signup attempt, as [`attempt_row`] reads them.
-const ATTEMPT_COLUMNS: &str =
-    "waba_id, tenant_id, failed_step, session, finish_kind, created_at, updated_at";
-
+/// A signup attempt, as `sql/signup/attempt.sql` and `attempts.sql`
+/// select it.
 fn attempt_row(row: &PgRow) -> StoreResult<SignupAttempt> {
     Ok(SignupAttempt {
         waba_id: WabaId::new_unchecked(get::<String>(row, "waba_id")?),
@@ -380,7 +356,7 @@ fn scope_filter(scope: &KeyScope) -> (&'static str, Option<&str>) {
 #[async_trait]
 impl RecordStore for PgStore {
     async fn ping(&self) -> StoreResult<()> {
-        sqlx::query("SELECT 1")
+        sqlx::query(sql::health::PING)
             .execute(&self.pool)
             .await
             .map_err(backend)
@@ -388,40 +364,31 @@ impl RecordStore for PgStore {
     }
 
     async fn create_tenant(&self, id: &TenantId, name: &str) -> StoreResult<Option<Tenant>> {
-        let row = sqlx::query(
-            "INSERT INTO wa_server_tenants (id, name) VALUES ($1, $2) \
-             ON CONFLICT (id) DO NOTHING \
-             RETURNING id, name, status, created_at, updated_at",
-        )
-        .bind(id.as_str())
-        .bind(name)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(sql::tenants::CREATE)
+            .bind(id.as_str())
+            .bind(name)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
         row.as_ref().map(tenant_row).transpose()
     }
 
     async fn tenant(&self, id: &TenantId) -> StoreResult<Option<Tenant>> {
-        let row = sqlx::query(
-            "SELECT id, name, status, created_at, updated_at FROM wa_server_tenants WHERE id = $1",
-        )
-        .bind(id.as_str())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(sql::tenants::GET)
+            .bind(id.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
         row.as_ref().map(tenant_row).transpose()
     }
 
     async fn tenants(&self, page: &PageRequest) -> StoreResult<Listing<Tenant>> {
-        let rows = sqlx::query(
-            "SELECT id, name, status, created_at, updated_at FROM wa_server_tenants \
-             WHERE $1::text IS NULL OR id > $1 ORDER BY id LIMIT $2",
-        )
-        .bind(page.after.as_deref())
-        .bind(fetch_limit(page))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?;
+        let rows = sqlx::query(sql::tenants::LIST)
+            .bind(page.after.as_deref())
+            .bind(fetch_limit(page))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
         let items = rows
             .iter()
             .map(tenant_row)
@@ -435,29 +402,24 @@ impl RecordStore for PgStore {
         name: Option<&str>,
         status: Option<TenantStatus>,
     ) -> StoreResult<Option<Tenant>> {
-        let row = sqlx::query(
-            "UPDATE wa_server_tenants SET name = COALESCE($2, name), \
-             status = COALESCE($3, status), updated_at = now() WHERE id = $1 \
-             RETURNING id, name, status, created_at, updated_at",
-        )
-        .bind(id.as_str())
-        .bind(name)
-        .bind(status.map(TenantStatus::as_str))
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(sql::tenants::UPDATE)
+            .bind(id.as_str())
+            .bind(name)
+            .bind(status.map(TenantStatus::as_str))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
         row.as_ref().map(tenant_row).transpose()
     }
 
     async fn otp_settings(&self, id: &TenantId) -> StoreResult<Option<OtpSettings>> {
         // The key `otp` of the tenant's `settings` (roadmap M3c): SQL NULL
         // when it has none, or there is no such tenant.
-        let row =
-            sqlx::query("SELECT settings -> 'otp' AS otp FROM wa_server_tenants WHERE id = $1")
-                .bind(id.as_str())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(backend)?;
+        let row = sqlx::query(sql::tenants::OTP_SETTINGS)
+            .bind(id.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -474,78 +436,47 @@ impl RecordStore for PgStore {
         id: &TenantId,
         settings: Option<&OtpSettings>,
     ) -> StoreResult<bool> {
-        let done =
-            match settings {
-                Some(settings) => {
-                    sqlx::query(
-                        "UPDATE wa_server_tenants SET settings = jsonb_set(settings, '{otp}', $2), \
-                     updated_at = now() WHERE id = $1",
-                    )
+        let done = match settings {
+            Some(settings) => {
+                sqlx::query(sql::tenants::SET_OTP_SETTINGS)
                     .bind(id.as_str())
                     .bind(settings.to_stored())
                     .execute(&self.pool)
                     .await
-                }
-                None => sqlx::query(
-                    "UPDATE wa_server_tenants SET settings = settings - 'otp', updated_at = now() \
-                     WHERE id = $1",
-                )
-                .bind(id.as_str())
-                .execute(&self.pool)
-                .await,
             }
-            .map_err(backend)?;
+            None => {
+                sqlx::query(sql::tenants::CLEAR_OTP_SETTINGS)
+                    .bind(id.as_str())
+                    .execute(&self.pool)
+                    .await
+            }
+        }
+        .map_err(backend)?;
         Ok(done.rows_affected() == 1)
     }
 
     async fn delete_tenant(&self, id: &TenantId) -> StoreResult<DeleteTenantOutcome> {
-        let mut tx = self.pool.begin().await.map_err(backend)?;
-        let exists = sqlx::query("SELECT 1 FROM wa_server_tenants WHERE id = $1 FOR UPDATE")
+        // One call (`sql/tenants/delete.sql`): migration 12's
+        // `wa_server_tenant_delete_v1` locks the tenant `FOR UPDATE`, and
+        // deletes it unless it holds a WABA. Its keys, idempotency records
+        // and events go with it (ON DELETE CASCADE), and the tombstones of
+        // the WABAs it was unbound from forget it (ON DELETE SET NULL: a
+        // tenant created again under its id is another tenant to them,
+        // roadmap S2b); its event stream records them purged, so a tenant
+        // created later with the same id goes on after them and an old
+        // cursor is `410 cursor_expired`; and a platform key allowed it
+        // does not carry the allowance over to that tenant.
+        let outcome: String = sqlx::query_scalar(sql::tenants::DELETE)
             .bind(id.as_str())
-            .fetch_optional(&mut *tx)
+            .fetch_one(&self.pool)
             .await
             .map_err(backend)?;
-        if exists.is_none() {
-            return Ok(DeleteTenantOutcome::NotFound);
+        match outcome.as_str() {
+            "deleted" => Ok(DeleteTenantOutcome::Deleted),
+            "has_wabas" => Ok(DeleteTenantOutcome::HasWabas),
+            "not_found" => Ok(DeleteTenantOutcome::NotFound),
+            _ => Err(corrupt("outcome")),
         }
-        let has_wabas = sqlx::query("SELECT 1 FROM wa_server_wabas WHERE tenant_id = $1 LIMIT 1")
-            .bind(id.as_str())
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(backend)?;
-        if has_wabas.is_some() {
-            return Ok(DeleteTenantOutcome::HasWabas);
-        }
-        // Keys, idempotency records and events go with it (ON DELETE
-        // CASCADE), and the tombstones of the WABAs it was unbound from
-        // forget it (ON DELETE SET NULL: a tenant created again under its
-        // id is another tenant to them, roadmap S2b); its event stream
-        // records them purged, so a tenant created later with the same id
-        // goes on after them and an old cursor is `410 cursor_expired`; and
-        // a platform key allowed it does not carry the allowance over to
-        // that tenant.
-        sqlx::query("DELETE FROM wa_server_tenants WHERE id = $1")
-            .bind(id.as_str())
-            .execute(&mut *tx)
-            .await
-            .map_err(backend)?;
-        sqlx::query(
-            "UPDATE wa_server_api_keys SET allowed_tenants = array_remove(allowed_tenants, $1) \
-             WHERE $1 = ANY(allowed_tenants)",
-        )
-        .bind(id.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?;
-        sqlx::query(
-            "UPDATE wa_server_event_streams SET purged_through = last_sequence WHERE stream = $1",
-        )
-        .bind(id.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?;
-        tx.commit().await.map_err(backend)?;
-        Ok(DeleteTenantOutcome::Deleted)
     }
 
     async fn insert_key(&self, key: &NewApiKey) -> StoreResult<Option<ApiKeyRecord>> {
@@ -558,13 +489,7 @@ impl RecordStore for PgStore {
             KeyOwner::Admin => (None, false, Vec::new()),
         };
         let scopes: Vec<&str> = key.scopes.iter().map(|s| s.as_str()).collect();
-        let sql = format!(
-            "INSERT INTO wa_server_api_keys \
-             (key_id, secret_sha256, kind, tenant_id, all_tenants, allowed_tenants, scopes, name, \
-              expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             ON CONFLICT (key_id) DO NOTHING RETURNING {KEY_COLUMNS}"
-        );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sqlx::query(sql::keys::INSERT)
             .bind(&key.key_id)
             .bind(key.secret_sha256.as_slice())
             .bind(key.owner.kind().as_str())
@@ -581,8 +506,7 @@ impl RecordStore for PgStore {
     }
 
     async fn key(&self, key_id: &str) -> StoreResult<Option<ApiKeyRecord>> {
-        let sql = format!("SELECT {KEY_COLUMNS} FROM wa_server_api_keys WHERE key_id = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sqlx::query(sql::keys::GET)
             .bind(key_id)
             .fetch_optional(&self.pool)
             .await
@@ -596,12 +520,7 @@ impl RecordStore for PgStore {
         page: &PageRequest,
     ) -> StoreResult<Listing<ApiKeyRecord>> {
         let (kind, tenant) = scope_filter(scope);
-        let sql = format!(
-            "SELECT {KEY_COLUMNS} FROM wa_server_api_keys \
-             WHERE kind = $1 AND ($2::text IS NULL OR tenant_id = $2) \
-             AND ($3::text IS NULL OR key_id > $3) ORDER BY key_id LIMIT $4"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::keys::LIST)
             .bind(kind)
             .bind(tenant)
             .bind(page.after.as_deref())
@@ -615,29 +534,23 @@ impl RecordStore for PgStore {
 
     async fn revoke_key(&self, scope: &KeyScope, key_id: &str) -> StoreResult<bool> {
         let (kind, tenant) = scope_filter(scope);
-        let done = sqlx::query(
-            "UPDATE wa_server_api_keys SET revoked_at = COALESCE(revoked_at, now()) \
-             WHERE key_id = $1 AND kind = $2 AND ($3::text IS NULL OR tenant_id = $3)",
-        )
-        .bind(key_id)
-        .bind(kind)
-        .bind(tenant)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+        let done = sqlx::query(sql::keys::REVOKE)
+            .bind(key_id)
+            .bind(kind)
+            .bind(tenant)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)?;
         Ok(done.rows_affected() > 0)
     }
 
     async fn touch_key(&self, key_id: &str) -> StoreResult<()> {
-        sqlx::query(
-            "UPDATE wa_server_api_keys SET last_used_at = now() WHERE key_id = $1 \
-             AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
-        )
-        .bind(key_id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)
-        .map(|_| ())
+        sqlx::query(sql::keys::TOUCH)
+            .bind(key_id)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+            .map(|_| ())
     }
 
     async fn bind_waba(
@@ -647,10 +560,11 @@ impl RecordStore for PgStore {
         numbers: &[PhoneNumberId],
     ) -> StoreResult<BindOutcome> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
-        // The tenant, locked for the binding: `delete_tenant` locks the row
-        // `FOR UPDATE`, so the two serialize, and a tenant deleted first is
-        // `NoSuchTenant` here rather than a foreign key's error.
-        let exists = sqlx::query("SELECT 1 FROM wa_server_tenants WHERE id = $1 FOR KEY SHARE")
+        // The tenant, locked for the binding (`sql/bindings/lock_tenant.sql`):
+        // `delete_tenant` locks the row `FOR UPDATE`, so the two
+        // serialize, and a tenant deleted first is `NoSuchTenant` here
+        // rather than a foreign key's error.
+        let exists = sqlx::query(sql::bindings::LOCK_TENANT)
             .bind(tenant.as_str())
             .fetch_optional(&mut *tx)
             .await
@@ -661,115 +575,58 @@ impl RecordStore for PgStore {
         }
         // Insert, or lock the existing row, move its generation (a refresh:
         // rolled back below when the row is another tenant's) and read its
-        // tenant: two tenants racing for a new WABA serialize here, and the
-        // second sees the first's binding.
-        let (owner, generation): (String, i64) = sqlx::query_as(
-            "INSERT INTO wa_server_wabas (waba_id, tenant_id, previous_tenant_unbound_at) \
-             VALUES ($1, $2, NULL) \
-             ON CONFLICT (waba_id) DO UPDATE SET generation = wa_server_wabas.generation + 1 \
-             RETURNING tenant_id, generation",
-        )
-        .bind(waba_id.as_str())
-        .bind(tenant.as_str())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(backend)?;
+        // tenant (`sql/bindings/bind_waba_row.sql`).
+        let (owner, generation): (String, i64) = sqlx::query_as(sql::bindings::BIND_WABA_ROW)
+            .bind(waba_id.as_str())
+            .bind(tenant.as_str())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(backend)?;
         if owner != tenant.as_str() {
             tx.rollback().await.map_err(backend)?;
             return Ok(BindOutcome::OwnedByAnotherTenant);
         }
         if generation == 1 {
-            // A new binding: when the WABA was last unbound from another
-            // tenant, from its tombstone. A statement of its own, after the
-            // insert: an unbinding the insert waited for (the row it
-            // conflicted with, deleted meanwhile) committed before this
-            // statement's snapshot, so its tombstone is seen. And when it
-            // begins: not before now, nor before that unbinding. The
-            // insert's default, `now()`, is this transaction's start, which
-            // may precede an unbinding that committed while it ran, so an
-            // event Meta dated while the previous tenant still held the
-            // WABA would be in a second this binding began before (the
-            // race suite's `a_binding_racing_an_unbind_records_the_move`).
-            sqlx::query(
-                "UPDATE wa_server_wabas w SET previous_tenant_unbound_at = ( \
-                   SELECT CASE WHEN t.tenant_id IS NOT DISTINCT FROM w.tenant_id \
-                               THEN t.previous_tenant_unbound_at ELSE t.unbound_at END \
-                   FROM wa_server_waba_tombstones t WHERE t.waba_id = w.waba_id), \
-                 attached_at = GREATEST(w.attached_at, clock_timestamp(), ( \
-                   SELECT t.unbound_at FROM wa_server_waba_tombstones t \
-                   WHERE t.waba_id = w.waba_id)) \
-                 WHERE w.waba_id = $1",
-            )
+            // A new binding: its previous tenant and its start, from the
+            // WABA's tombstone (`sql/bindings/read_waba_tombstone.sql`).
+            sqlx::query(sql::bindings::READ_WABA_TOMBSTONE)
+                .bind(waba_id.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(backend)?;
+        }
+        let ids: Vec<&str> = numbers.iter().map(PhoneNumberId::as_str).collect();
+        // The numbers the WABA had and the list lacks are released
+        // (`sql/bindings/release_unlisted_numbers.sql`).
+        sqlx::query(sql::bindings::RELEASE_UNLISTED_NUMBERS)
             .bind(waba_id.as_str())
+            .bind(&ids)
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        }
-        let ids: Vec<&str> = numbers.iter().map(PhoneNumberId::as_str).collect();
-        // The numbers the WABA had and the list lacks are released, each
-        // leaving its tombstone in the same statement (migration 5's trigger).
-        sqlx::query(
-            "DELETE FROM wa_server_numbers WHERE waba_id = $1 AND NOT (phone_number_id = ANY($2))",
-        )
-        .bind(waba_id.as_str())
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?;
         for id in &ids {
-            // A number bound to another tenant's WABA stays theirs: the
-            // conditional update leaves it, and nothing is returned. One
-            // already this tenant's keeps its start and its previous
-            // tenant (a row from before migration 5, whose start is its
-            // WABA's, keeps that one: written down before the row moves
-            // to another WABA); the returned flag tells a new row (no
-            // updater).
-            let bound: Option<(bool,)> = sqlx::query_as(
-                "INSERT INTO wa_server_numbers (phone_number_id, waba_id, tenant_id, status, \
-                   attached_at, previous_tenant_released_at) \
-                 VALUES ($1, $2, $3, 'connected', now(), NULL) \
-                 ON CONFLICT (phone_number_id) DO UPDATE SET waba_id = EXCLUDED.waba_id, \
-                 status = 'connected', updated_at = now(), \
-                 attached_at = COALESCE(wa_server_numbers.attached_at, \
-                   (SELECT w.attached_at FROM wa_server_wabas w \
-                    WHERE w.waba_id = wa_server_numbers.waba_id)) \
-                 WHERE wa_server_numbers.tenant_id = EXCLUDED.tenant_id \
-                 RETURNING (xmax::text = '0')",
-            )
-            .bind(*id)
-            .bind(waba_id.as_str())
-            .bind(tenant.as_str())
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(backend)?;
+            // One number (`sql/bindings/bind_number.sql`): nothing comes
+            // back when it is another tenant's, and the flag tells a new
+            // row.
+            let bound: Option<(bool,)> = sqlx::query_as(sql::bindings::BIND_NUMBER)
+                .bind(*id)
+                .bind(waba_id.as_str())
+                .bind(tenant.as_str())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(backend)?;
             let Some((inserted,)) = bound else {
                 tx.rollback().await.map_err(backend)?;
                 return Ok(BindOutcome::OwnedByAnotherTenant);
             };
             if inserted {
-                // A new number binding: when another tenant last released
-                // it, from its tombstone, and when it begins: not before
-                // now, nor before that release. A statement of its own,
-                // after the insert, as for the WABA above: a release the
-                // insert waited for (the row it conflicted with, deleted
-                // meanwhile) committed before this statement's snapshot,
-                // so its tombstone is seen, and the insert's `now()` (this
-                // transaction's start) may precede it.
-                sqlx::query(
-                    "UPDATE wa_server_numbers n SET previous_tenant_released_at = ( \
-                       SELECT CASE WHEN t.tenant_id IS NOT DISTINCT FROM n.tenant_id \
-                                   THEN t.previous_tenant_released_at ELSE t.released_at END \
-                       FROM wa_server_number_tombstones t \
-                       WHERE t.phone_number_id = n.phone_number_id), \
-                     attached_at = GREATEST(n.attached_at, clock_timestamp(), ( \
-                       SELECT t.released_at FROM wa_server_number_tombstones t \
-                       WHERE t.phone_number_id = n.phone_number_id)) \
-                     WHERE n.phone_number_id = $1",
-                )
-                .bind(*id)
-                .execute(&mut *tx)
-                .await
-                .map_err(backend)?;
+                // A new number binding: its previous tenant and its start,
+                // from its tombstone (`sql/bindings/read_number_tombstone.sql`).
+                sqlx::query(sql::bindings::READ_NUMBER_TOMBSTONE)
+                    .bind(*id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(backend)?;
             }
         }
         tx.commit().await.map_err(backend)?;
@@ -779,7 +636,7 @@ impl RecordStore for PgStore {
     async fn unbind_waba(&self, waba_id: &WabaId) -> StoreResult<bool> {
         // Its numbers go with it (ON DELETE CASCADE), its tombstone and
         // theirs (migration 5's trigger) stay.
-        let gone: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(unbind_sql("")))
+        let gone: i64 = sqlx::query_scalar(sql::bindings::UNBIND_WABA)
             .bind(waba_id.as_str())
             .fetch_one(&self.pool)
             .await
@@ -790,25 +647,21 @@ impl RecordStore for PgStore {
     async fn unbind_waba_if(&self, epoch: &BindingEpoch) -> StoreResult<bool> {
         // One statement: the row is deleted only as `epoch` read it (its
         // numbers with it, ON DELETE CASCADE, and its tombstone and theirs
-        // left); a
-        // binding made since has another `attached_at`, one refreshed since
-        // another `generation`.
-        let gone: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(unbind_sql(
-            "AND tenant_id = $2 AND attached_at = $3 AND generation = $4",
-        )))
-        .bind(epoch.waba_id.as_str())
-        .bind(epoch.tenant_id.as_str())
-        .bind(epoch.attached_at)
-        .bind(epoch.generation)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(busy_or_backend)?;
+        // left); a binding made since has another `attached_at`, one
+        // refreshed since another `generation`.
+        let gone: i64 = sqlx::query_scalar(sql::bindings::UNBIND_WABA_IF)
+            .bind(epoch.waba_id.as_str())
+            .bind(epoch.tenant_id.as_str())
+            .bind(epoch.attached_at)
+            .bind(epoch.generation)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(busy_or_backend)?;
         Ok(gone > 0)
     }
 
     async fn waba(&self, waba_id: &WabaId) -> StoreResult<Option<WabaBinding>> {
-        let sql = format!("SELECT {WABA_COLUMNS} FROM wa_server_wabas WHERE waba_id = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sqlx::query(sql::bindings::WABA)
             .bind(waba_id.as_str())
             .fetch_optional(&self.pool)
             .await
@@ -817,10 +670,7 @@ impl RecordStore for PgStore {
     }
 
     async fn number(&self, phone_number_id: &PhoneNumberId) -> StoreResult<Option<NumberBinding>> {
-        let sql = format!(
-            "SELECT {NUMBER_COLUMNS} FROM wa_server_numbers n WHERE n.phone_number_id = $1"
-        );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sqlx::query(sql::bindings::NUMBER)
             .bind(phone_number_id.as_str())
             .fetch_optional(&self.pool)
             .await
@@ -829,11 +679,7 @@ impl RecordStore for PgStore {
     }
 
     async fn all_wabas(&self, page: &PageRequest) -> StoreResult<Listing<WabaBinding>> {
-        let sql = format!(
-            "SELECT {WABA_COLUMNS} FROM wa_server_wabas \
-             WHERE ($1::text IS NULL OR waba_id > $1) ORDER BY waba_id LIMIT $2"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::bindings::ALL_WABAS)
             .bind(page.after.as_deref())
             .bind(fetch_limit(page))
             .fetch_all(&self.pool)
@@ -850,11 +696,7 @@ impl RecordStore for PgStore {
         tenant: &TenantId,
         page: &PageRequest,
     ) -> StoreResult<Listing<WabaBinding>> {
-        let sql = format!(
-            "SELECT {WABA_COLUMNS} FROM wa_server_wabas \
-             WHERE tenant_id = $1 AND ($2::text IS NULL OR waba_id > $2) ORDER BY waba_id LIMIT $3"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::bindings::WABAS)
             .bind(tenant.as_str())
             .bind(page.after.as_deref())
             .bind(fetch_limit(page))
@@ -868,11 +710,7 @@ impl RecordStore for PgStore {
     }
 
     async fn waba_numbers(&self, waba_id: &WabaId) -> StoreResult<Vec<NumberBinding>> {
-        let sql = format!(
-            "SELECT {NUMBER_COLUMNS} FROM wa_server_numbers n \
-             WHERE n.waba_id = $1 ORDER BY n.phone_number_id LIMIT 1001"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::bindings::WABA_NUMBERS)
             .bind(waba_id.as_str())
             .fetch_all(&self.pool)
             .await
@@ -885,12 +723,7 @@ impl RecordStore for PgStore {
         tenant: &TenantId,
         page: &PageRequest,
     ) -> StoreResult<Listing<NumberBinding>> {
-        let sql = format!(
-            "SELECT {NUMBER_COLUMNS} FROM wa_server_numbers n \
-             WHERE n.tenant_id = $1 AND ($2::text IS NULL OR n.phone_number_id > $2) \
-             ORDER BY n.phone_number_id LIMIT $3"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::bindings::NUMBERS)
             .bind(tenant.as_str())
             .bind(page.after.as_deref())
             .bind(fetch_limit(page))
@@ -907,15 +740,13 @@ impl RecordStore for PgStore {
     }
 
     async fn set_waba_status(&self, waba_id: &WabaId, status: NumberStatus) -> StoreResult<()> {
-        sqlx::query(
-            "UPDATE wa_server_numbers SET status = $2, updated_at = now() WHERE waba_id = $1",
-        )
-        .bind(waba_id.as_str())
-        .bind(status.as_str())
-        .execute(&self.pool)
-        .await
-        .map_err(backend)
-        .map(|_| ())
+        sqlx::query(sql::bindings::SET_WABA_STATUS)
+            .bind(waba_id.as_str())
+            .bind(status.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+            .map(|_| ())
     }
 
     async fn set_waba_status_if(
@@ -927,26 +758,15 @@ impl RecordStore for PgStore {
         // unbinding (the row's delete, and its numbers') waits for this
         // update, and one committed before it leaves no row to find. Only
         // then its numbers.
-        let held: bool = sqlx::query_scalar(
-            "WITH held AS ( \
-               SELECT waba_id FROM wa_server_wabas \
-               WHERE waba_id = $1 AND tenant_id = $2 AND attached_at = $3 AND generation = $5 \
-               FOR KEY SHARE \
-             ), marked AS ( \
-               UPDATE wa_server_numbers n SET status = $4, updated_at = now() \
-               FROM held WHERE n.waba_id = held.waba_id \
-               RETURNING 1 \
-             ) \
-             SELECT EXISTS (SELECT 1 FROM held)",
-        )
-        .bind(epoch.waba_id.as_str())
-        .bind(epoch.tenant_id.as_str())
-        .bind(epoch.attached_at)
-        .bind(status.as_str())
-        .bind(epoch.generation)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(busy_or_backend)?;
+        let held: bool = sqlx::query_scalar(sql::bindings::SET_WABA_STATUS_IF)
+            .bind(epoch.waba_id.as_str())
+            .bind(epoch.tenant_id.as_str())
+            .bind(epoch.attached_at)
+            .bind(status.as_str())
+            .bind(epoch.generation)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(busy_or_backend)?;
         Ok(held)
     }
 
@@ -956,18 +776,15 @@ impl RecordStore for PgStore {
         allocation_config_id: &str,
     ) -> StoreResult<bool> {
         // One statement: the row as `epoch` read it, or nothing.
-        let done = sqlx::query(
-            "UPDATE wa_server_wabas SET credit_allocation_id = $5 \
-             WHERE waba_id = $1 AND tenant_id = $2 AND attached_at = $3 AND generation = $4",
-        )
-        .bind(epoch.waba_id.as_str())
-        .bind(epoch.tenant_id.as_str())
-        .bind(epoch.attached_at)
-        .bind(epoch.generation)
-        .bind(allocation_config_id)
-        .execute(&self.pool)
-        .await
-        .map_err(busy_or_backend)?;
+        let done = sqlx::query(sql::bindings::SET_CREDIT_ALLOCATION_IF)
+            .bind(epoch.waba_id.as_str())
+            .bind(epoch.tenant_id.as_str())
+            .bind(epoch.attached_at)
+            .bind(epoch.generation)
+            .bind(allocation_config_id)
+            .execute(&self.pool)
+            .await
+            .map_err(busy_or_backend)?;
         Ok(done.rows_affected() == 1)
     }
 
@@ -976,30 +793,15 @@ impl RecordStore for PgStore {
         // locked `FOR KEY SHARE` (an unbind waits, and one committed first
         // leaves nothing to write from); a replacement of the same tenant's
         // attempt keeps when it began.
-        let saved: Option<i32> = sqlx::query_scalar(
-            "WITH held AS ( \
-               SELECT waba_id, tenant_id FROM wa_server_wabas \
-               WHERE waba_id = $1 AND tenant_id = $2 FOR KEY SHARE \
-             ) \
-             INSERT INTO wa_server_signup_attempts \
-               (waba_id, tenant_id, failed_step, session, finish_kind) \
-             SELECT waba_id, tenant_id, $3, $4, $5 FROM held \
-             ON CONFLICT (waba_id) DO UPDATE SET \
-               created_at = CASE WHEN wa_server_signup_attempts.tenant_id = EXCLUDED.tenant_id \
-                 THEN wa_server_signup_attempts.created_at ELSE now() END, \
-               tenant_id = EXCLUDED.tenant_id, failed_step = EXCLUDED.failed_step, \
-               session = EXCLUDED.session, finish_kind = EXCLUDED.finish_kind, \
-               updated_at = now() \
-             RETURNING 1",
-        )
-        .bind(attempt.waba_id.as_str())
-        .bind(attempt.tenant_id.as_str())
-        .bind(&attempt.failed_step)
-        .bind(&attempt.session)
-        .bind(attempt.finish_kind.as_deref())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(busy_or_backend)?;
+        let saved: Option<i32> = sqlx::query_scalar(sql::signup::SAVE_ATTEMPT)
+            .bind(attempt.waba_id.as_str())
+            .bind(attempt.tenant_id.as_str())
+            .bind(&attempt.failed_step)
+            .bind(&attempt.session)
+            .bind(attempt.finish_kind.as_deref())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(busy_or_backend)?;
         Ok(saved.is_some())
     }
 
@@ -1008,11 +810,7 @@ impl RecordStore for PgStore {
         tenant: &TenantId,
         waba_id: &WabaId,
     ) -> StoreResult<Option<SignupAttempt>> {
-        let sql = format!(
-            "SELECT {ATTEMPT_COLUMNS} FROM wa_server_signup_attempts \
-             WHERE waba_id = $1 AND tenant_id = $2"
-        );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sqlx::query(sql::signup::ATTEMPT)
             .bind(waba_id.as_str())
             .bind(tenant.as_str())
             .fetch_optional(&self.pool)
@@ -1026,12 +824,7 @@ impl RecordStore for PgStore {
         tenant: &TenantId,
         page: &PageRequest,
     ) -> StoreResult<Listing<SignupAttempt>> {
-        let sql = format!(
-            "SELECT {ATTEMPT_COLUMNS} FROM wa_server_signup_attempts \
-             WHERE tenant_id = $1 AND ($2::text IS NULL OR waba_id > $2) \
-             ORDER BY waba_id LIMIT $3"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sql::signup::ATTEMPTS)
             .bind(tenant.as_str())
             .bind(page.after.as_deref())
             .bind(fetch_limit(page))
@@ -1052,27 +845,22 @@ impl RecordStore for PgStore {
         tenant: &TenantId,
         waba_id: &WabaId,
     ) -> StoreResult<bool> {
-        let done = sqlx::query(
-            "DELETE FROM wa_server_signup_attempts WHERE waba_id = $1 AND tenant_id = $2",
-        )
-        .bind(waba_id.as_str())
-        .bind(tenant.as_str())
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+        let done = sqlx::query(sql::signup::DELETE_ATTEMPT)
+            .bind(waba_id.as_str())
+            .bind(tenant.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(backend)?;
         Ok(done.rows_affected() == 1)
     }
 
     async fn record_vault_entry(&self, entry: &VaultEntry) -> StoreResult<()> {
-        sqlx::query(
-            "INSERT INTO wa_server_vault_records (kind, id) VALUES ($1, $2) \
-             ON CONFLICT (kind, id) DO NOTHING",
-        )
-        .bind(entry.kind())
-        .bind(entry.id())
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+        sqlx::query(sql::vault::RECORD)
+            .bind(entry.kind())
+            .bind(entry.id())
+            .execute(&self.pool)
+            .await
+            .map_err(backend)?;
         Ok(())
     }
 
@@ -1086,17 +874,13 @@ impl RecordStore for PgStore {
                 (Some(kind), Some(id))
             }
         };
-        let rows = sqlx::query(
-            "SELECT kind, id FROM wa_server_vault_records \
-             WHERE $1::text IS NULL OR (kind, id) > ($1, $2) \
-             ORDER BY kind, id LIMIT $3",
-        )
-        .bind(kind)
-        .bind(id)
-        .bind(fetch_limit(page))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?;
+        let rows = sqlx::query(sql::vault::ENTRIES)
+            .bind(kind)
+            .bind(id)
+            .bind(fetch_limit(page))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
         let items = rows
             .iter()
             .map(vault_entry_row)
@@ -1116,59 +900,51 @@ impl IdempotencyRecords for PgStore {
         lease: std::time::Duration,
         ttl: std::time::Duration,
     ) -> StoreResult<IdempotencyClaim> {
-        // A released key has no row; an expired one is replaced. Between
-        // the insert that found a live row and the read of it, the row may
-        // be released: then claim again (a few times: each round, another
-        // request made progress).
-        let table = idempotency_table(tenant);
-        for _ in 0..3 {
-            let insert = "INSERT INTO wa_server_idempotency (tenant_id, idempotency_key, request_sha256,                  claim, state, lease_until, expires_at)                  VALUES ($1, $2, $3, $4, 'in_progress', now() + make_interval(secs => $5),                  now() + make_interval(secs => $6))                  ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET                  request_sha256 = EXCLUDED.request_sha256, claim = EXCLUDED.claim,                  state = 'in_progress', lease_until = EXCLUDED.lease_until,                  response_status = NULL, response_body = NULL, created_at = now(),                  expires_at = EXCLUDED.expires_at                  WHERE wa_server_idempotency.expires_at <= now()                  RETURNING claim"
-                .replace("wa_server_idempotency", table);
-            let claimed = sqlx::query(sqlx::AssertSqlSafe(insert))
-                .bind(tenant.as_str())
-                .bind(key.as_str())
-                .bind(fingerprint.as_slice())
-                .bind(claim)
-                .bind(lease.as_secs_f64())
-                .bind(ttl.as_secs_f64())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(backend)?;
-            if claimed.is_some() {
-                return Ok(IdempotencyClaim::Claimed);
-            }
-            let select = "SELECT request_sha256, state, lease_until <= now() AS lease_expired,                  response_status, response_body FROM wa_server_idempotency                  WHERE tenant_id = $1 AND idempotency_key = $2 AND expires_at > now()"
-                .replace("wa_server_idempotency", table);
-            let row = sqlx::query(sqlx::AssertSqlSafe(select))
-                .bind(tenant.as_str())
-                .bind(key.as_str())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(backend)?;
-            let Some(row) = row else { continue };
-            let digest: Vec<u8> = get(&row, "request_sha256")?;
-            let fingerprint: [u8; 32] = digest.try_into().map_err(|_| corrupt("request_sha256"))?;
-            let state = match get::<String>(&row, "state")?.as_str() {
-                "completed" => IdempotencyState::Completed {
-                    status: get::<Option<i32>>(&row, "response_status")?
-                        .and_then(|s| u16::try_from(s).ok())
-                        .ok_or_else(|| corrupt("response_status"))?,
-                    body: get::<Option<Vec<u8>>>(&row, "response_body")?
-                        .ok_or_else(|| corrupt("response_body"))?,
-                },
-                "in_progress" => IdempotencyState::InProgress {
-                    lease_expired: get(&row, "lease_expired")?,
-                },
-                _ => return Err(corrupt("state")),
-            };
-            return Ok(IdempotencyClaim::Existing(IdempotencyRecord {
-                fingerprint,
-                state,
-            }));
+        // One call (`sql/idempotency/claim.sql`, or `admin_claim.sql`):
+        // migration 12's function claims the key, else reads its live row,
+        // and claims again when that row was released between the two (a
+        // few times: each round, another request made progress). A
+        // released key has no row; an expired one is replaced.
+        let row = sqlx::query(idempotency_sql(tenant).claim)
+            .bind(tenant.as_str())
+            .bind(key.as_str())
+            .bind(fingerprint.as_slice())
+            .bind(claim)
+            .bind(lease.as_secs_f64())
+            .bind(ttl.as_secs_f64())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
+        let Some(row) = row else {
+            return Err(StorageError::Backend(anyhow::anyhow!(
+                "an idempotency key kept changing under concurrent requests"
+            )));
+        };
+        if get::<bool>(&row, "claimed")? {
+            return Ok(IdempotencyClaim::Claimed);
         }
-        Err(StorageError::Backend(anyhow::anyhow!(
-            "an idempotency key kept changing under concurrent requests"
-        )))
+        let digest: Option<Vec<u8>> = get(&row, "request_sha256")?;
+        let fingerprint: [u8; 32] = digest
+            .and_then(|digest| digest.try_into().ok())
+            .ok_or_else(|| corrupt("request_sha256"))?;
+        let state = match get::<Option<String>>(&row, "state")?.as_deref() {
+            Some("completed") => IdempotencyState::Completed {
+                status: get::<Option<i32>>(&row, "response_status")?
+                    .and_then(|s| u16::try_from(s).ok())
+                    .ok_or_else(|| corrupt("response_status"))?,
+                body: get::<Option<Vec<u8>>>(&row, "response_body")?
+                    .ok_or_else(|| corrupt("response_body"))?,
+            },
+            Some("in_progress") => IdempotencyState::InProgress {
+                lease_expired: get::<Option<bool>>(&row, "lease_expired")?
+                    .ok_or_else(|| corrupt("lease_until"))?,
+            },
+            _ => return Err(corrupt("state")),
+        };
+        Ok(IdempotencyClaim::Existing(IdempotencyRecord {
+            fingerprint,
+            state,
+        }))
     }
 
     async fn complete_idempotency_key(
@@ -1179,9 +955,7 @@ impl IdempotencyRecords for PgStore {
         status: u16,
         body: &[u8],
     ) -> StoreResult<bool> {
-        let update = "UPDATE wa_server_idempotency SET state = 'completed', response_status = $4,              response_body = $5 WHERE tenant_id = $1 AND idempotency_key = $2 AND claim = $3"
-            .replace("wa_server_idempotency", idempotency_table(tenant));
-        let done = sqlx::query(sqlx::AssertSqlSafe(update))
+        let done = sqlx::query(idempotency_sql(tenant).complete)
             .bind(tenant.as_str())
             .bind(key.as_str())
             .bind(claim)
@@ -1199,9 +973,7 @@ impl IdempotencyRecords for PgStore {
         key: &IdempotencyKey,
         claim: &str,
     ) -> StoreResult<bool> {
-        let delete = "DELETE FROM wa_server_idempotency              WHERE tenant_id = $1 AND idempotency_key = $2 AND claim = $3"
-            .replace("wa_server_idempotency", idempotency_table(tenant));
-        let done = sqlx::query(sqlx::AssertSqlSafe(delete))
+        let done = sqlx::query(idempotency_sql(tenant).release)
             .bind(tenant.as_str())
             .bind(key.as_str())
             .bind(claim)
@@ -1215,35 +987,51 @@ impl IdempotencyRecords for PgStore {
         // No lock of its own (housekeeping holds its turn): two at once
         // delete a record once.
         let mut purged = 0;
-        for table in [IDEMPOTENCY_TABLE, ADMIN_IDEMPOTENCY_TABLE] {
-            let done = sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM {table} WHERE expires_at <= now()"
-            )))
-            .execute(&self.pool)
-            .await
-            .map_err(busy_or_backend)?;
+        for statements in [&TENANT_IDEMPOTENCY, &ADMIN_IDEMPOTENCY] {
+            let done = sqlx::query(statements.purge)
+                .execute(&self.pool)
+                .await
+                .map_err(busy_or_backend)?;
             purged += done.rows_affected();
         }
         Ok(purged)
     }
 }
 
+/// The statements of one table of idempotency records.
+struct IdempotencySql {
+    claim: &'static str,
+    complete: &'static str,
+    release: &'static str,
+    purge: &'static str,
+}
+
 /// The tenants' idempotency records (migration 2).
-const IDEMPOTENCY_TABLE: &str = "wa_server_idempotency";
+static TENANT_IDEMPOTENCY: IdempotencySql = IdempotencySql {
+    claim: sql::idempotency::CLAIM,
+    complete: sql::idempotency::COMPLETE,
+    release: sql::idempotency::RELEASE,
+    purge: sql::idempotency::PURGE,
+};
 
 /// An operator's idempotency records (roadmap M5j2, migration 10): the
 /// same columns, no foreign key to the tenants, since an admin key's
 /// scope (`admin/<key id>`) has no tenant row.
-const ADMIN_IDEMPOTENCY_TABLE: &str = "wa_server_admin_idempotency";
+static ADMIN_IDEMPOTENCY: IdempotencySql = IdempotencySql {
+    claim: sql::idempotency::ADMIN_CLAIM,
+    complete: sql::idempotency::ADMIN_COMPLETE,
+    release: sql::idempotency::ADMIN_RELEASE,
+    purge: sql::idempotency::ADMIN_PURGE,
+};
 
-/// The table a scope's records live in: an admin key's namespace
-/// (`admin/...`, which no tenant id can spell) in its own, else the
-/// tenants'.
-fn idempotency_table(scope: &TenantId) -> &'static str {
+/// The statements of the table a scope's records live in: an admin key's
+/// namespace (`admin/...`, which no tenant id can spell) in its own, else
+/// the tenants'.
+fn idempotency_sql(scope: &TenantId) -> &'static IdempotencySql {
     if scope.as_str().starts_with("admin/") {
-        ADMIN_IDEMPOTENCY_TABLE
+        &ADMIN_IDEMPOTENCY
     } else {
-        IDEMPOTENCY_TABLE
+        &TENANT_IDEMPOTENCY
     }
 }
 
@@ -1282,7 +1070,7 @@ impl LeaderLock for PgLeaderLock {
         lease: std::time::Duration,
     ) -> StoreResult<Option<LeaderTurn>> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
-        let ours: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+        let ours: bool = sqlx::query_scalar(sql::leader::TRY_LOCK)
             .bind(lock_key(name))
             .fetch_one(&mut *tx)
             .await
@@ -1297,7 +1085,7 @@ impl LeaderLock for PgLeaderLock {
         let millis = i64::try_from(lease.as_millis())
             .unwrap_or(i64::from(i32::MAX))
             .clamp(1, i64::from(i32::MAX));
-        sqlx::query("SELECT set_config('idle_in_transaction_session_timeout', $1, true)")
+        sqlx::query(sql::leader::SET_LEASE)
             .bind(format!("{millis}ms"))
             .execute(&mut *tx)
             .await
@@ -1484,7 +1272,7 @@ mod tests {
     /// `(version, SHA-384 hex)` of every service migration, as sqlx records
     /// it. A new migration adds a line; an existing line never changes (an
     /// edited migration makes `migrate` refuse every database it ran on).
-    const PINNED_CHECKSUMS: [(i64, &str); 11] = [
+    const PINNED_CHECKSUMS: [(i64, &str); 12] = [
         (
             1,
             "4d1c5a2555461deec494d1d0f8a6be354e0f092115ee74abdc6e270670a441d3856222ca2ade7598a98e62dc80075a47",
@@ -1529,6 +1317,10 @@ mod tests {
             11,
             "c9c2c040c3e545dede9e96a6fd78ef0b8522e81403461a3dc38f9037d39f74df34f8ac649c1ad839dc9dbc1c8a975fa4",
         ),
+        (
+            12,
+            "c1ed18ec6136afd4fd09b8c45a97ca4c78636ef8eb397d3f8a97e71775885eb5a8daedd42e3a67f5c12a3e36978da471",
+        ),
     ];
 
     #[test]
@@ -1565,7 +1357,8 @@ mod tests {
                 "erasure",
                 "webhooks out",
                 "admin idempotency",
-                "webhook endpoint tenants"
+                "webhook endpoint tenants",
+                "store functions"
             ]
         );
         // `\x77` is `w`: spelled so that a search-and-replace of the table
@@ -1595,14 +1388,45 @@ mod tests {
         assert_eq!(lock_key("migrate"), MIGRATION_LOCK);
     }
 
+    /// The name of the versioned function `text` calls first, if any:
+    /// `WA_SERVER_<...>_V<n>` followed by `(` (`text` upper-cased).
+    fn versioned_call(text: &str) -> Option<String> {
+        let mut rest = text;
+        while let Some(at) = rest.find("WA_SERVER_") {
+            let tail = &rest[at..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(tail.len());
+            let name = &tail[..end];
+            if is_versioned(name) && tail[end..].trim_start().starts_with('(') {
+                return Some(name.to_owned());
+            }
+            rest = &tail[end..];
+        }
+        None
+    }
+
+    /// Whether `name` (upper-cased) ends in `_V<n>`: a function of the
+    /// store's, which only a release that knows it calls.
+    fn is_versioned(name: &str) -> bool {
+        name.rsplit_once("_V")
+            .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+
     /// Why `sql` would contract the schema (what a replica of the previous
     /// release still reads, or writes without knowing a new rule), or
-    /// `None` when it only expands. A function's body (between `$$`) is
-    /// searched like the rest, an upsert's `DO UPDATE` aside (it writes the
-    /// row its own insert names, in a table of the service's), and is not
-    /// a statement of the migration; a trigger may only run `AFTER` the
+    /// `None` when it only expands. The statements are searched, and so
+    /// is the body (between `$$`) of a trigger function (`RETURNS
+    /// TRIGGER`), which runs on the previous release's writes too, an
+    /// upsert's `DO UPDATE` aside (it writes the row its own insert names,
+    /// in a table of the service's); a trigger may only run `AFTER` the
     /// row is written (a `BEFORE` one could rewrite or refuse what the
-    /// previous release writes).
+    /// previous release writes). Any other function is only added, under
+    /// a versioned name (`CREATE FUNCTION wa_server_<area>_<op>_v<n>`):
+    /// only a release that knows it calls it, so its body is not searched,
+    /// and nothing the previous release runs may call it (a trigger's body,
+    /// a default). Replacing or dropping a function a release calls is a
+    /// contraction.
     fn contraction(sql: &str) -> Option<String> {
         let upper = sql
             .lines()
@@ -1611,6 +1435,26 @@ mod tests {
             .join("\n")
             .to_uppercase()
             .replace("DO UPDATE SET", "DO UPSERT");
+        // The text outside the `$$` pairs (each function's body left out:
+        // its `;` are its own), and the bodies of trigger functions.
+        let parts: Vec<&str> = upper.split("$$").collect();
+        let mut outside = Vec::new();
+        let mut trigger_bodies = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            if i % 2 == 0 {
+                outside.push(*part);
+            } else {
+                // The statement that opens this body: the text after the
+                // last `;` before it.
+                let header = parts[i - 1].rsplit(';').next().unwrap_or("");
+                let header = header.split_whitespace().collect::<Vec<_>>().join(" ");
+                if header.contains("RETURNS TRIGGER") {
+                    trigger_bodies.push(*part);
+                }
+            }
+        }
+        let outside = outside.join(" BODY ");
+        let searched = format!("{outside} {}", trigger_bodies.join(" "));
         for forbidden in [
             "DROP ",
             "RENAME ",
@@ -1622,32 +1466,39 @@ mod tests {
             // A new constraint refuses the writes of the previous release.
             "ADD CONSTRAINT",
         ] {
-            if upper.contains(forbidden) {
+            if searched.contains(forbidden) {
                 return Some(format!("`{}`", forbidden.trim()));
             }
         }
-        // The statements, each function's body left out (its `;` are its
-        // own): the text outside the `$$` pairs.
-        let outside: String = upper
-            .split("$$")
-            .enumerate()
-            .filter(|(i, _)| i % 2 == 0)
-            .map(|(_, part)| part)
-            .collect::<Vec<_>>()
-            .join(" BODY ");
+        for body in &trigger_bodies {
+            if let Some(name) = versioned_call(body) {
+                return Some(format!("a trigger calls `{name}`"));
+            }
+        }
         for statement in outside.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             let statement = statement.split_whitespace().collect::<Vec<_>>().join(" ");
             let after_trigger = statement.starts_with("CREATE TRIGGER WA_SERVER_")
                 && statement.split(' ').nth(3) == Some("AFTER");
+            let function = statement
+                .strip_prefix("CREATE FUNCTION ")
+                .filter(|rest| rest.starts_with("WA_SERVER_"))
+                .map(|rest| rest.split('(').next().unwrap_or("").trim());
+            let new_function = function
+                .is_some_and(|name| statement.contains("RETURNS TRIGGER") || is_versioned(name));
             if !(statement.starts_with("CREATE TABLE WA_SERVER_")
                 || statement.starts_with("CREATE INDEX WA_SERVER_")
                 || statement.starts_with("ALTER TABLE WA_SERVER_")
-                || statement.starts_with("CREATE FUNCTION WA_SERVER_")
+                || new_function
                 || after_trigger)
             {
                 return Some(format!(
                     "`{statement}` is not an expansion of a wa_server_ table"
                 ));
+            }
+            if function.is_none()
+                && let Some(name) = versioned_call(&statement)
+            {
+                return Some(format!("`{statement}` calls `{name}`"));
             }
             // The previous release inserts rows without the new column.
             if statement.starts_with("ALTER TABLE")
@@ -1702,6 +1553,22 @@ mod tests {
              BEGIN DELETE FROM wa_server_tenants; RETURN OLD; END; $$;",
             "CREATE FUNCTION wa_server_f() RETURNS trigger LANGUAGE plpgsql AS $$ \
              BEGIN UPDATE wa_server_tenants SET name = ''; RETURN OLD; END; $$;",
+            // A trigger function, whatever its name, is searched.
+            "CREATE FUNCTION wa_server_f_v1()\n  RETURNS   trigger LANGUAGE plpgsql AS $$ \
+             BEGIN UPDATE wa_server_tenants SET name = ''; RETURN OLD; END; $$;",
+            // A function a release calls is never replaced, nor dropped.
+            "CREATE OR REPLACE FUNCTION wa_server_tenant_delete_v1(p_id text) RETURNS text \
+             LANGUAGE sql AS $$ SELECT 'deleted' $$;",
+            "DROP FUNCTION wa_server_tenant_delete_v1(text);",
+            // A new function is versioned, and the service's.
+            "CREATE FUNCTION wa_server_tenant_delete(p_id text) RETURNS text \
+             LANGUAGE sql AS $$ SELECT 'deleted' $$;",
+            "CREATE FUNCTION other_delete_v1(p_id text) RETURNS text \
+             LANGUAGE sql AS $$ SELECT 'deleted' $$;",
+            // Nothing the previous release runs calls one.
+            "CREATE FUNCTION wa_server_g() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN PERFORM wa_server_tenant_delete_v1(OLD.id); RETURN OLD; END; $$;",
+            "ALTER TABLE wa_server_tenants ADD COLUMN plan TEXT DEFAULT wa_server_plan_v1();",
         ] {
             assert!(contraction(sql).is_some(), "{sql}");
         }
@@ -1716,8 +1583,30 @@ mod tests {
              ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id; RETURN OLD; END; $$;\n\
              CREATE TRIGGER wa_server_t AFTER DELETE ON wa_server_y \
              FOR EACH ROW EXECUTE FUNCTION wa_server_f();",
+            // A versioned function that is not a trigger's runs only when
+            // a release that knows it calls it: its body may write.
+            "CREATE FUNCTION wa_server_tenant_delete_v1(p_id text) RETURNS text\n\
+             LANGUAGE plpgsql AS $$\nBEGIN\n  DELETE FROM wa_server_tenants WHERE id = p_id;\n  \
+             UPDATE wa_server_event_streams SET purged_through = last_sequence;\n  \
+             RETURN 'deleted';\nEND;\n$$;",
+            "CREATE FUNCTION wa_server_event_insert_v12(p text)\n  RETURNS TABLE (sequence bigint)\n\
+             LANGUAGE plpgsql SET lock_timeout = '2s' AS $$ BEGIN RETURN QUERY \
+             SELECT wa_server_other_v1(p); END; $$;",
         ] {
             assert_eq!(contraction(sql), None, "{sql}");
+        }
+    }
+
+    /// Postgres truncates a longer name, silently: every identifier of the
+    /// service's migrations fits its 63 bytes.
+    #[test]
+    fn every_identifier_fits_postgres_limit() {
+        for (version, _, sql) in MIGRATION_FILES {
+            for word in sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                if word.starts_with("wa_server_") {
+                    assert!(word.len() <= 63, "migration {version}: `{word}`");
+                }
+            }
         }
     }
 }

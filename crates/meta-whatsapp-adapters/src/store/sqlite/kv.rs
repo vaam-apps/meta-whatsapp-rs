@@ -7,6 +7,12 @@
 //! under that lock: they strictly increase and are never reused, even after
 //! a delete, so a deleted record's row can go at once. Expiry is decided
 //! with the store's [`Clock`].
+//!
+//! The statements are `crates/meta-whatsapp-adapters/sql/sqlite/kv/*.sql`
+//! (one per file: the read of a live record, `get.sql` and `live.sql`; the
+//! version draw, `next_version.sql`; the upsert, `write.sql`; `remove.sql`,
+//! `delete.sql` and `purge.sql`), rendered for the store's prefix once, at
+//! construction; the transactions that chain them stay here.
 
 use std::fmt;
 use std::sync::Arc;
@@ -44,7 +50,8 @@ impl fmt::Debug for SqliteKvStore {
     }
 }
 
-/// The statements, rendered once per store with its prefix.
+/// The statements (`sql/sqlite/kv/*.sql`), rendered once per store with
+/// its prefix.
 struct Sql {
     get: Arc<str>,
     live: Arc<str>,
@@ -57,40 +64,15 @@ struct Sql {
 
 impl Sql {
     fn new(prefix: &TablePrefix) -> Self {
-        let kv = prefix.table("kv");
-        let version = prefix.table("kv_version");
-        let arc = |s: String| -> Arc<str> { Arc::from(s) };
-        // A record is live when it has not expired at `now` (`?3`).
-        let live = "(expires_at IS NULL OR expires_at > ?3)";
+        let render = |template: &str| -> Arc<str> { Arc::from(prefix.render(template)) };
         Self {
-            get: arc(format!(
-                "SELECT value, version, expires_at FROM {kv} \
-                 WHERE namespace = ?1 AND key = ?2 AND {live}"
-            )),
-            live: arc(format!(
-                "SELECT version, expires_at FROM {kv} \
-                 WHERE namespace = ?1 AND key = ?2 AND {live}"
-            )),
-            next_version: arc(format!(
-                "UPDATE {version} SET version = version + 1 WHERE id = 1 RETURNING version"
-            )),
-            write: arc(format!(
-                "INSERT INTO {kv} (namespace, key, value, version, expires_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT (namespace, key) DO UPDATE SET \
-                   value = excluded.value, version = excluded.version, \
-                   expires_at = excluded.expires_at"
-            )),
-            remove: arc(format!(
-                "DELETE FROM {kv} WHERE namespace = ?1 AND key = ?2"
-            )),
-            // Whether the record removed was live.
-            delete: arc(format!(
-                "DELETE FROM {kv} WHERE namespace = ?1 AND key = ?2 RETURNING {live}"
-            )),
-            purge: arc(format!(
-                "DELETE FROM {kv} WHERE expires_at IS NOT NULL AND expires_at <= ?1"
-            )),
+            get: render(template!("kv/get")),
+            live: render(template!("kv/live")),
+            next_version: render(template!("kv/next_version")),
+            write: render(template!("kv/write")),
+            remove: render(template!("kv/remove")),
+            delete: render(template!("kv/delete")),
+            purge: render(template!("kv/purge")),
         }
     }
 }

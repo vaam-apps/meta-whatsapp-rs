@@ -57,7 +57,18 @@ impl TablePrefix {
     pub(crate) fn table(&self, name: &str) -> String {
         format!("{}{name}", self.0)
     }
+
+    /// One of this crate's SQL templates (a `.sql` file under `sql/`,
+    /// embedded with `include_str!`) for this prefix: every
+    /// [`PLACEHOLDER`] replaced with the prefix, as the migrations are.
+    /// Safe to splice for the same reason as [`table`](Self::table).
+    pub(crate) fn render(&self, template: &str) -> String {
+        template.replace(PLACEHOLDER, &self.0)
+    }
 }
+
+/// The placeholder the SQL templates and migrations use for the prefix.
+pub(crate) const PLACEHOLDER: &str = "{prefix}";
 
 impl Default for TablePrefix {
     fn default() -> Self {

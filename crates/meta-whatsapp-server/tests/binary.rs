@@ -1472,9 +1472,10 @@ fn live_postgres_a_database_mains_binary_migrated_starts_this_one_with_no_migrat
             (8, "erasure", true, checksum(8)),
             (9, "webhooks out", true, checksum(9)),
             (10, "admin idempotency", true, checksum(10)),
-            (11, "webhook endpoint tenants", true, checksum(11))
+            (11, "webhook endpoint tenants", true, checksum(11)),
+            (12, "store functions", true, checksum(12))
         ],
-        "migrations 4 to 11, once each"
+        "migrations 4 to 12, once each"
     );
     let mut serving = Command::new(BIN);
     with_db(&mut serving);

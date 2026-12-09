@@ -1,5 +1,14 @@
 //! [`ConversationStore`] on Postgres.
 //!
+//! Every statement is a file under
+//! `crates/meta-whatsapp-adapters/sql/postgres/conversation/`, named after
+//! the operation (embedded at compile time and rendered for the store's
+//! [`TablePrefix`] once, when it is built), which says what it does and
+//! binds. `purge_before` and `trim_conversations` call a function each,
+//! `{prefix}conversation_purge_v1` and `{prefix}conversation_trim_v1`,
+//! created by migration `0005`: one round trip, which takes the purge lock
+//! and runs the statement in one transaction (see below).
+//!
 //! - Content keeps U+0000: `kind`, `text` and the summary's preview are
 //!   `BYTEA` (their UTF-8 bytes), `payload` and `error` are `json` bound as
 //!   JSON text (see the [module docs](super#content-keeps-u0000)). Ids,
@@ -120,13 +129,13 @@
 //!   purge runs is not waited for:
 //!   one older than the cutoff (a late history chunk) may be kept, its
 //!   summary purged, until the next purge.
-//! - `purge_before`'s statement is built the same way, and locks the
-//!   summaries it deletes in key order first: the order `append_synced`
+//! - `purge_before`'s statement (in its function) is built the same way,
+//!   and locks the summaries it deletes in key order first: the order `append_synced`
 //!   updates a chunk's summaries in, so the two never deadlock.
 //!   `wa_messages(ts)` and `wa_conversations(last_message_at)` are indexed
 //!   for it (migration `0004`).
-//! - `trim_conversations` is one statement too, under the purge lock: it
-//!   ranks each conversation's rows newest first by `(ts, id)` (the
+//! - `trim_conversations` is one statement too (in its function), under
+//!   the purge lock: it ranks each conversation's rows newest first by `(ts, id)` (the
 //!   history's order, on `messages_conversation_idx`, migration `0002`:
 //!   no index of its own) and deletes those ranked beyond the cap, by id,
 //!   so only rows of its snapshot: a message an append records meanwhile
@@ -202,6 +211,9 @@ impl fmt::Debug for PostgresConversationStore {
     }
 }
 
+/// The statements, rendered once per store with its prefix. Each is a file
+/// under `crates/meta-whatsapp-adapters/sql/postgres/conversation/`, named
+/// after its field, which says what it does and binds.
 struct Sql {
     append: Arc<str>,
     append_synced: Arc<str>,
@@ -216,11 +228,11 @@ struct Sql {
     mark_read: Arc<str>,
     last_inbound_at: Arc<str>,
     message: Arc<str>,
-    window_event: Arc<str>,
+    record_window_event: Arc<str>,
     window_events: Arc<str>,
     window_events_before: Arc<str>,
-    set_owner: Arc<str>,
-    owner: Arc<str>,
+    set_thread_owner: Arc<str>,
+    thread_owner: Arc<str>,
     put_contact: Arc<str>,
     remove_contact: Arc<str>,
     contact: Arc<str>,
@@ -229,509 +241,65 @@ struct Sql {
     link_identity: Arc<str>,
     identity_links: Arc<str>,
     identities: Arc<str>,
-    erase_locks: [Arc<str>; 2],
+    erase_lock_purge: Arc<str>,
+    erase_lock_number: Arc<str>,
     unsent: Arc<str>,
     fill_senders: Arc<str>,
     erase_redacting: Arc<str>,
     erase_deleting: Arc<str>,
-    purge_lock: Arc<str>,
-    purge_all: Arc<str>,
-    purge_number: Arc<str>,
-    trim_all: Arc<str>,
-    trim_number: Arc<str>,
+    purge_before: Arc<str>,
+    trim_conversations: Arc<str>,
 }
 
-const MESSAGE_COLUMNS: &str = "id, phone_number_id, contact, direction, kind_utf8, text_utf8, \
-     payload_json, status, ts, status_at, error_json";
-
-/// What a message insert writes: [`MESSAGE_COLUMNS`] and the sender
-/// ([`StoredMessage::sender`]), which no read returns.
-const INSERT_COLUMNS: &str = "id, phone_number_id, contact, direction, kind_utf8, text_utf8, \
-     payload_json, status, ts, status_at, error_json, sender";
-
-const SUMMARY_COLUMNS: &str =
-    "phone_number_id, contact, last_message_at, last_inbound_at, last_text_utf8, unread";
-
-const WINDOW_EVENT_COLUMNS: &str = "phone_number_id, id, contact, kind, ts";
-
-const OWNER_COLUMNS: &str = "owner, role, app_id, since";
-
-const CONTACT_COLUMNS: &str = "phone_number_id, contact, full_name_utf8, first_name_utf8, \
-     phone_number, user_id, parent_user_id, username_utf8, synced_at";
-
-/// The twelve values of a message row, in [`INSERT_COLUMNS`] order. The
-/// content travels as bytes (`kind_utf8`, `text_utf8`: `BYTEA`) and as
-/// JSON text cast to `json` (`payload_json`, `error_json`): neither Postgres
-/// `text` nor `jsonb` can hold U+0000, and content keeps it (see the
-/// [module docs](super#content-keeps-u0000)).
-const MESSAGE_VALUES: &str = "$1, $2, $3, $4, $5, $6, $7::json, $8, $9, $10, $11::json, $12";
-
-/// The inbound rows without a sender that an erasure reads the payload of
-/// (`StoredMessage::sender`, in Rust), tombstones and redacted rows aside:
-/// the predicate of migration 4's `messages_unsent_idx`, word for word
-/// (`revoked` and `erased` are `StoredMessage::REVOKED` and
-/// `StoredMessage::ERASED`; a test checks both).
-const UNSENT: &str = "sender IS NULL AND direction = 'inbound' \
-     AND kind_utf8 <> 'revoked'::bytea AND kind_utf8 <> 'erased'::bytea";
-
-/// The summary's "newest message" is the max by `(ts, id)`, the same order
-/// the history pages in.
-const NEWER: &str = "(EXCLUDED.last_message_at, EXCLUDED.last_message_id) \
-                     > (c.last_message_at, c.last_message_id)";
-
-/// The arguments of the number lock on business number `number` (an SQL
-/// expression): the class is the messages table's object id, so the
-/// tables of each prefix, and of each schema, have locks of their own. A
-/// stable identifier: every replica, of every revision, must take the
-/// same lock (`docs/architecture.md`).
-fn number_lock(messages: &str, number: &str) -> String {
-    format!("'{messages}'::regclass::oid::int4, hashtext({number})")
-}
-
-/// The arguments of the purge lock: the conversations table's object id
-/// (see [`number_lock`]).
-fn purge_lock(conversations: &str) -> String {
-    format!("'{conversations}'::regclass::oid::int4, 0")
-}
-
-/// The `append` statement. `inbound_at` and `unread` are the SQL
-/// expressions an inserted row contributes to its conversation's
-/// `last_inbound_at` and `unread`. The message is inserted from the row of
-/// `lock`, so the number lock is held before anything is written.
-fn append_sql(messages: &str, conversations: &str, inbound_at: &str, unread: &str) -> String {
-    let newer = NEWER;
-    let lock = number_lock(messages, "$2");
-    format!(
-        "WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared({lock})), \
-         inserted AS ( \
-           INSERT INTO {messages} ({INSERT_COLUMNS}) \
-           SELECT {MESSAGE_VALUES} FROM lock \
-           ON CONFLICT (id) DO NOTHING \
-           RETURNING id, phone_number_id, contact, direction, text_utf8, ts \
-         ) \
-         INSERT INTO {conversations} AS c \
-           (phone_number_id, contact, last_message_at, last_message_id, last_text_utf8, \
-            last_inbound_at, unread) \
-         SELECT phone_number_id, contact, ts, id, text_utf8, {inbound_at}, {unread} \
-         FROM inserted \
-         ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-           last_message_at = CASE WHEN {newer} THEN EXCLUDED.last_message_at ELSE c.last_message_at END, \
-           last_message_id = CASE WHEN {newer} THEN EXCLUDED.last_message_id ELSE c.last_message_id END, \
-           last_text_utf8 = CASE WHEN {newer} THEN EXCLUDED.last_text_utf8 ELSE c.last_text_utf8 END, \
-           last_inbound_at = GREATEST(c.last_inbound_at, EXCLUDED.last_inbound_at), \
-           unread = c.unread + EXCLUDED.unread \
-         RETURNING 1 AS appended"
-    )
-}
-
-/// The `purge_before` statement. `scope` restricts every `DELETE` to one
-/// business number (`$2`), or is empty. The summaries are locked in key
-/// order before they are deleted: the order `append_synced` updates them
-/// in, so a purge and a history chunk never deadlock.
-fn purge_sql(prefix: &TablePrefix, scope: &str) -> String {
-    let messages = prefix.table("messages");
-    let conversations = prefix.table("conversations");
-    let window_events = prefix.table("window_events");
-    let owners = prefix.table("thread_owners");
-    let contacts = prefix.table("synced_contacts");
-    format!(
-        "WITH m AS (DELETE FROM {messages} WHERE ts < $1{scope} RETURNING 1), \
-         c AS (DELETE FROM {conversations} WHERE (phone_number_id, contact) IN ( \
-           SELECT phone_number_id, contact FROM {conversations} \
-           WHERE last_message_at < $1{scope} \
-           ORDER BY phone_number_id, contact FOR UPDATE \
-         ) RETURNING 1), \
-         w AS (DELETE FROM {window_events} WHERE ts < $1{scope} RETURNING 1), \
-         o AS (DELETE FROM {owners} WHERE since < $1{scope} RETURNING 1), \
-         r AS (DELETE FROM {contacts} WHERE removed AND synced_at < $1{scope} RETURNING 1) \
-         SELECT (SELECT count(*) FROM m), (SELECT count(*) FROM c), \
-           (SELECT count(*) FROM w), (SELECT count(*) FROM o), (SELECT count(*) FROM r)"
-    )
-}
-
-/// The `trim_conversations` statement: `$1` the rows each conversation
-/// keeps; with `one_number`, the ranking and the deletion are restricted
-/// to business number `$2` (the deletion too, so that it reads that
-/// number's rows, on the conversation index, rather than every row of
-/// the table to find them). The rows are ranked newest first by `(ts, id)` per
-/// conversation (the history's order, which
-/// `messages_conversation_idx` holds), and those ranked beyond `$1` are
-/// deleted by id: rows of the statement's snapshot only, so a message
-/// appended meanwhile is never one of them. A summary goes when its
-/// latest message did: matched on `last_message_id` under `FOR UPDATE`,
-/// which reads the summary again once a concurrent append's update of it
-/// commits, so a summary an append moved to its newer message no longer
-/// matches and stays. The summaries are locked in key order, as
-/// `purge_sql`'s are.
-fn trim_sql(prefix: &TablePrefix, one_number: bool) -> String {
-    let messages = prefix.table("messages");
-    let conversations = prefix.table("conversations");
-    let (scope, deleted_scope) = if one_number {
-        (" WHERE phone_number_id = $2", " AND t.phone_number_id = $2")
-    } else {
-        ("", "")
+/// `include_str!` of a statement file under `sql/postgres/conversation/`.
+macro_rules! statement {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../sql/postgres/conversation/",
+            $name,
+            ".sql"
+        ))
     };
-    format!(
-        "WITH ranked AS ( \
-           SELECT id, row_number() OVER ( \
-             PARTITION BY phone_number_id, contact ORDER BY ts DESC, id DESC \
-           ) AS n \
-           FROM {messages}{scope} \
-         ), m AS ( \
-           DELETE FROM {messages} AS t USING ranked AS r \
-           WHERE t.id = r.id AND r.n > $1{deleted_scope} \
-           RETURNING t.id, t.phone_number_id, t.contact \
-         ), c AS (DELETE FROM {conversations} WHERE (phone_number_id, contact) IN ( \
-           SELECT s.phone_number_id, s.contact FROM {conversations} AS s \
-           JOIN m ON s.phone_number_id = m.phone_number_id AND s.contact = m.contact \
-             AND s.last_message_id = m.id \
-           ORDER BY s.phone_number_id, s.contact FOR UPDATE OF s \
-         ) RETURNING 1) \
-         SELECT (SELECT count(*) FROM m), (SELECT count(*) FROM c)"
-    )
-}
-
-/// The deletion of `erase_all`, in one statement over one snapshot: `$1`
-/// the business number, `$2` the erased ids (`text[]`), `$3` the kind an
-/// erased person's group message gets (`redact`) or the tombstone's kind,
-/// which the recomputed summaries skip (not `redact`), `$4` the erased ids
-/// that are not empty, which a synced contact's other ids and a link's
-/// sides are matched on (an empty one names no one). The messages go
-/// first (the order `fill_media_placeholder` takes a message and its
-/// summary in). `g` is the person's messages in conversations keyed by
-/// someone else: disjoint from `m`'s rows (their conversation is not one
-/// of the ids), and so are the summaries it rewrites from `c`'s.
-fn erase_sql(prefix: &TablePrefix, redact: bool) -> String {
-    let messages = prefix.table("messages");
-    let conversations = prefix.table("conversations");
-    let window_events = prefix.table("window_events");
-    let owners = prefix.table("thread_owners");
-    let contacts = prefix.table("synced_contacts");
-    let links = prefix.table("identity_links");
-    let theirs = "phone_number_id = $1 AND sender = ANY($2) AND NOT (contact = ANY($2))";
-    let group = if redact {
-        // Each message keeps its place; the preview of a conversation whose
-        // latest message it is goes with its text.
-        format!(
-            "g AS (UPDATE {messages} SET kind_utf8 = $3, text_utf8 = NULL, \
-               payload_json = '{{}}'::json, error_json = NULL, sender = NULL \
-               WHERE {theirs} RETURNING id, contact), \
-             gs AS (UPDATE {conversations} AS s SET last_text_utf8 = NULL FROM g \
-               WHERE s.phone_number_id = $1 AND s.contact = g.contact \
-                 AND s.last_message_id = g.id)"
-        )
-    } else {
-        // A conversation whose latest message went follows its latest
-        // remaining one (never a tombstone), or loses its summary.
-        format!(
-            "g AS (DELETE FROM {messages} WHERE {theirs} RETURNING id, contact), \
-             gc AS (SELECT DISTINCT s.contact FROM {conversations} AS s JOIN g \
-               ON s.phone_number_id = $1 AND s.contact = g.contact AND s.last_message_id = g.id), \
-             gl AS (SELECT DISTINCT ON (r.contact) r.contact, r.ts, r.id, r.text_utf8 \
-               FROM {messages} AS r JOIN gc ON r.phone_number_id = $1 AND r.contact = gc.contact \
-               WHERE r.kind_utf8 <> $3 AND NOT EXISTS (SELECT 1 FROM g WHERE g.id = r.id) \
-               ORDER BY r.contact, r.ts DESC, r.id COLLATE \"C\" DESC), \
-             su AS (UPDATE {conversations} AS s SET last_message_at = gl.ts, \
-               last_message_id = gl.id, last_text_utf8 = gl.text_utf8 FROM gl \
-               WHERE s.phone_number_id = $1 AND s.contact = gl.contact), \
-             sd AS (DELETE FROM {conversations} AS s USING gc \
-               WHERE s.phone_number_id = $1 AND s.contact = gc.contact \
-                 AND NOT EXISTS (SELECT 1 FROM gl WHERE gl.contact = gc.contact))"
-        )
-    };
-    format!(
-        "WITH m AS (DELETE FROM {messages} \
-           WHERE phone_number_id = $1 AND contact = ANY($2) RETURNING 1), \
-         c AS (DELETE FROM {conversations} \
-           WHERE phone_number_id = $1 AND contact = ANY($2) RETURNING 1), \
-         w AS (DELETE FROM {window_events} \
-           WHERE phone_number_id = $1 AND contact = ANY($2) RETURNING 1), \
-         o AS (DELETE FROM {owners} \
-           WHERE phone_number_id = $1 AND contact = ANY($2) RETURNING 1), \
-         p AS (DELETE FROM {contacts} WHERE phone_number_id = $1 \
-           AND (contact = ANY($2) OR user_id = ANY($4) OR parent_user_id = ANY($4) \
-             OR phone_number = ANY($4)) RETURNING 1), \
-         l AS (DELETE FROM {links} WHERE phone_number_id = $1 \
-           AND (previous = ANY($4) OR current = ANY($4)) RETURNING 1), \
-         {group} \
-         SELECT (SELECT count(*) FROM m), (SELECT count(*) FROM c), \
-           (SELECT count(*) FROM w), (SELECT count(*) FROM o), (SELECT count(*) FROM p), \
-           (SELECT count(*) FROM l), (SELECT count(*) FROM g)"
-    )
-}
-
-/// The `append_synced` statement: one row per element of the twelve
-/// column arrays, the first of each id kept, no inbound effects. Its rows
-/// are read under the number lock of each of the batch's numbers, taken
-/// shared, in order, before the first is inserted.
-fn append_synced_sql(messages: &str, conversations: &str) -> String {
-    let newer = NEWER;
-    let lock = number_lock(messages, "number");
-    format!(
-        "WITH lock AS MATERIALIZED ( \
-           SELECT pg_advisory_xact_lock_shared({lock}) \
-           FROM unnest($2::text[]) AS number GROUP BY number ORDER BY number \
-         ), input AS ( \
-           SELECT DISTINCT ON (id) * FROM UNNEST($1::text[], $2::text[], $3::text[], \
-             $4::text[], $5::bytea[], $6::bytea[], $7::json[], $8::text[], \
-             $9::timestamptz[], $10::timestamptz[], $11::json[], $12::text[]) \
-             WITH ORDINALITY AS t({INSERT_COLUMNS}, n) \
-           WHERE (SELECT count(*) FROM lock) >= 0 \
-           ORDER BY id, n \
-         ), inserted AS ( \
-           INSERT INTO {messages} ({INSERT_COLUMNS}) \
-           SELECT {INSERT_COLUMNS} FROM input \
-           ON CONFLICT (id) DO NOTHING \
-           RETURNING id, phone_number_id, contact, text_utf8, ts \
-         ), latest AS ( \
-           SELECT DISTINCT ON (phone_number_id, contact) phone_number_id, contact, ts, id, text_utf8 \
-           FROM inserted \
-           ORDER BY phone_number_id, contact, ts DESC, id COLLATE \"C\" DESC \
-         ), summary AS ( \
-           INSERT INTO {conversations} AS c \
-             (phone_number_id, contact, last_message_at, last_message_id, last_text_utf8, \
-              last_inbound_at, unread) \
-           SELECT phone_number_id, contact, ts, id, text_utf8, NULL, 0 FROM latest \
-           ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-             last_message_at = CASE WHEN {newer} THEN EXCLUDED.last_message_at ELSE c.last_message_at END, \
-             last_message_id = CASE WHEN {newer} THEN EXCLUDED.last_message_id ELSE c.last_message_id END, \
-             last_text_utf8 = CASE WHEN {newer} THEN EXCLUDED.last_text_utf8 ELSE c.last_text_utf8 END \
-         ) \
-         SELECT id FROM inserted"
-    )
 }
 
 impl Sql {
-    #[allow(clippy::too_many_lines)] // one statement per field
     fn new(prefix: &TablePrefix) -> Self {
-        let messages = prefix.table("messages");
-        let conversations = prefix.table("conversations");
-        let window_events = prefix.table("window_events");
-        let owners = prefix.table("thread_owners");
-        let contacts = prefix.table("synced_contacts");
-        let links = prefix.table("identity_links");
-        let arc = |s: String| -> Arc<str> { Arc::from(s) };
+        let render = |template: &str| -> Arc<str> { Arc::from(prefix.render(template)) };
         Self {
-            append: arc(append_sql(
-                &messages,
-                &conversations,
-                "CASE WHEN direction = 'inbound' THEN ts END",
-                "CASE WHEN direction = 'inbound' THEN 1 ELSE 0 END",
-            )),
-            append_synced: arc(append_synced_sql(&messages, &conversations)),
-            // The history row alone: a tombstone never touches (nor creates)
-            // its conversation's summary.
-            tombstone: arc(format!(
-                "INSERT INTO {messages} ({INSERT_COLUMNS}) \
-                 VALUES ({MESSAGE_VALUES}) \
-                 ON CONFLICT (id) DO NOTHING \
-                 RETURNING 1 AS appended"
-            )),
-            // Data-modifying CTEs always run to completion, whether or not
-            // the final SELECT reads them. `$6`: the placeholder kind, as
-            // bytes (`kind_utf8` is compared byte for byte). `$7`: the
-            // `deleted` status, which a placeholder is never filled in.
-            fill_placeholder: arc(format!(
-                "WITH filled AS ( \
-                   UPDATE {messages} SET kind_utf8 = $3, text_utf8 = $4, payload_json = $5::json \
-                   WHERE id = $1 AND phone_number_id = $2 AND kind_utf8 = $6 AND status <> $7 \
-                   RETURNING id, phone_number_id, contact, text_utf8 \
-                 ), preview AS ( \
-                   UPDATE {conversations} AS c SET last_text_utf8 = f.text_utf8 \
-                   FROM filled f \
-                   WHERE c.phone_number_id = f.phone_number_id AND c.contact = f.contact \
-                     AND c.last_message_id = f.id \
-                 ) \
-                 SELECT count(*) FROM filled"
-            )),
-            // `$3` (`$7`): the direction a revoke is restricted to, NULL for
-            // a status update.
-            status_get: arc(format!(
-                "SELECT status FROM {messages} \
-                 WHERE id = $1 AND phone_number_id = $2 AND ($3::text IS NULL OR direction = $3)"
-            )),
-            status_swap: arc(format!(
-                "UPDATE {messages} SET status = $4, status_at = $5, \
-                   error_json = COALESCE($6::json, error_json) \
-                 WHERE id = $1 AND phone_number_id = $2 AND status = $3 \
-                   AND ($7::text IS NULL OR direction = $7)"
-            )),
-            messages: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} \
-                 WHERE phone_number_id = $1 AND contact = $2 \
-                 ORDER BY ts DESC, id DESC LIMIT $3"
-            )),
-            messages_before: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} \
-                 WHERE phone_number_id = $1 AND contact = $2 AND (ts, id) < ($4, $5) \
-                 ORDER BY ts DESC, id DESC LIMIT $3"
-            )),
-            conversations: arc(format!(
-                "SELECT {SUMMARY_COLUMNS} FROM {conversations} \
-                 WHERE phone_number_id = $1 \
-                 ORDER BY last_message_at DESC, contact DESC LIMIT $2"
-            )),
-            conversations_before: arc(format!(
-                "SELECT {SUMMARY_COLUMNS} FROM {conversations} \
-                 WHERE phone_number_id = $1 AND (last_message_at, contact) < ($3, $4) \
-                 ORDER BY last_message_at DESC, contact DESC LIMIT $2"
-            )),
-            mark_read: arc(format!(
-                "UPDATE {conversations} SET unread = 0 WHERE phone_number_id = $1 AND contact = $2"
-            )),
-            last_inbound_at: arc(format!(
-                "SELECT last_inbound_at FROM {conversations} \
-                 WHERE phone_number_id = $1 AND contact = $2"
-            )),
-            message: arc(format!(
-                "SELECT {MESSAGE_COLUMNS} FROM {messages} WHERE id = $1 AND phone_number_id = $2"
-            )),
-            window_event: arc(format!(
-                "INSERT INTO {window_events} ({WINDOW_EVENT_COLUMNS}) VALUES ($1, $2, $3, $4, $5) \
-                 ON CONFLICT (phone_number_id, id) DO NOTHING \
-                 RETURNING 1 AS recorded"
-            )),
-            window_events: arc(format!(
-                "SELECT {WINDOW_EVENT_COLUMNS} FROM {window_events} \
-                 WHERE phone_number_id = $1 AND contact = $2 \
-                 ORDER BY ts DESC, id DESC LIMIT $3"
-            )),
-            window_events_before: arc(format!(
-                "SELECT {WINDOW_EVENT_COLUMNS} FROM {window_events} \
-                 WHERE phone_number_id = $1 AND contact = $2 AND (ts, id) < ($4, $5) \
-                 ORDER BY ts DESC, id DESC LIMIT $3"
-            )),
-            // The update applies only when the stored record is not later.
-            set_owner: arc(format!(
-                "INSERT INTO {owners} AS o (phone_number_id, contact, {OWNER_COLUMNS}) \
-                 VALUES ($1, $2, $3, $4, $5, $6) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   owner = EXCLUDED.owner, role = EXCLUDED.role, app_id = EXCLUDED.app_id, \
-                   since = EXCLUDED.since \
-                 WHERE EXCLUDED.since >= o.since \
-                 RETURNING 1 AS stored"
-            )),
-            owner: arc(format!(
-                "SELECT {OWNER_COLUMNS} FROM {owners} WHERE phone_number_id = $1 AND contact = $2"
-            )),
-            put_contact: arc(format!(
-                "INSERT INTO {contacts} AS p ({CONTACT_COLUMNS}) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-                 ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                   full_name_utf8 = EXCLUDED.full_name_utf8, \
-                   first_name_utf8 = EXCLUDED.first_name_utf8, \
-                   phone_number = EXCLUDED.phone_number, user_id = EXCLUDED.user_id, \
-                   parent_user_id = EXCLUDED.parent_user_id, \
-                   username_utf8 = EXCLUDED.username_utf8, synced_at = EXCLUDED.synced_at, \
-                   removed = false \
-                 WHERE EXCLUDED.synced_at >= p.synced_at \
-                 RETURNING 1 AS stored"
-            )),
-            // The removal replaces the row (or takes the key's place) with
-            // its time alone, unless the stored row is later. `prior`, read
-            // (and locked) first, says whether a contact was there.
-            remove_contact: arc(format!(
-                "WITH prior AS ( \
-                   SELECT removed FROM {contacts} \
-                   WHERE phone_number_id = $1 AND contact = $2 AND synced_at <= $3 \
-                   FOR UPDATE \
-                 ), removal AS ( \
-                   INSERT INTO {contacts} AS p (phone_number_id, contact, synced_at, removed) \
-                   VALUES ($1, $2, $3, true) \
-                   ON CONFLICT (phone_number_id, contact) DO UPDATE SET \
-                     full_name_utf8 = NULL, first_name_utf8 = NULL, phone_number = NULL, \
-                     user_id = NULL, parent_user_id = NULL, username_utf8 = NULL, \
-                     synced_at = EXCLUDED.synced_at, removed = true \
-                   WHERE p.synced_at <= EXCLUDED.synced_at \
-                   RETURNING 1 \
-                 ) \
-                 SELECT EXISTS (SELECT 1 FROM prior WHERE NOT removed) \
-                   AND EXISTS (SELECT 1 FROM removal)"
-            )),
-            contact: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = $1 AND contact = $2 AND NOT removed"
-            )),
-            contacts: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = $1 AND NOT removed ORDER BY contact LIMIT $2"
-            )),
-            contacts_after: arc(format!(
-                "SELECT {CONTACT_COLUMNS} FROM {contacts} \
-                 WHERE phone_number_id = $1 AND contact > $3 AND NOT removed \
-                 ORDER BY contact LIMIT $2"
-            )),
-            link_identity: arc(format!(
-                "INSERT INTO {links} (phone_number_id, previous, current, ts) \
-                 VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (phone_number_id, previous, current) DO NOTHING \
-                 RETURNING 1 AS linked"
-            )),
-            identity_links: arc(format!(
-                "SELECT phone_number_id, previous, current, ts FROM {links} \
-                 WHERE phone_number_id = $1 AND (previous = $2 OR current = $2) \
-                 ORDER BY ts, previous, current"
-            )),
-            // The closure from `$2`: a synced contact (not a kept removal)
-            // naming an identity found adds its four, a link its other
-            // side. An empty identity names no one: it is never followed
-            // nor found. `UNION` drops what was found already, so it ends.
-            identities: arc(format!(
-                "WITH RECURSIVE ids(id) AS ( \
-                   SELECT $2::text COLLATE \"C\" \
-                   UNION \
-                   SELECT n.id FROM ids CROSS JOIN LATERAL ( \
-                     SELECT v.id FROM {contacts} AS p, LATERAL (VALUES (p.contact), \
-                       (p.user_id), (p.parent_user_id), (p.phone_number)) AS v(id) \
-                     WHERE p.phone_number_id = $1 AND NOT p.removed \
-                       AND ids.id IN (p.contact, p.user_id, p.parent_user_id, p.phone_number) \
-                     UNION ALL \
-                     SELECT l.previous FROM {links} AS l \
-                     WHERE l.phone_number_id = $1 AND l.current = ids.id \
-                     UNION ALL \
-                     SELECT l.current FROM {links} AS l \
-                     WHERE l.phone_number_id = $1 AND l.previous = ids.id \
-                   ) AS n(id) WHERE ids.id <> '' AND n.id <> '' \
-                 ) \
-                 SELECT id FROM ids"
-            )),
-            // The purge lock shared, then the number lock exclusive: see the
-            // module docs. Each its own statement, so the deletion's
-            // snapshot is taken after both are held.
-            erase_locks: [
-                arc(format!(
-                    "SELECT pg_advisory_xact_lock_shared({})",
-                    purge_lock(&conversations)
-                )),
-                arc(format!(
-                    "SELECT pg_advisory_xact_lock({})",
-                    number_lock(&messages, "$1")
-                )),
-            ],
-            // The inbound rows of a number that have no sender (written by
-            // an instance of the previous revision, or whose payload
-            // migration 4 could not read), tombstones and redacted rows
-            // aside: the predicate of `messages_unsent_idx`, written the
-            // same way so the planner uses that index.
-            unsent: arc(format!(
-                "SELECT id, payload_json FROM {messages} \
-                 WHERE phone_number_id = $1 AND {UNSENT}"
-            )),
-            fill_senders: arc(format!(
-                "UPDATE {messages} AS m SET sender = t.found \
-                 FROM UNNEST($2::text[], $3::text[]) AS t(row_id, found) \
-                 WHERE m.phone_number_id = $1 AND m.id = t.row_id AND {UNSENT}"
-            )),
-            erase_redacting: arc(erase_sql(prefix, true)),
-            erase_deleting: arc(erase_sql(prefix, false)),
-            purge_lock: arc(format!(
-                "SELECT pg_advisory_xact_lock({})",
-                purge_lock(&conversations)
-            )),
-            purge_all: arc(purge_sql(prefix, "")),
-            purge_number: arc(purge_sql(prefix, " AND phone_number_id = $2")),
-            trim_all: arc(trim_sql(prefix, false)),
-            trim_number: arc(trim_sql(prefix, true)),
+            append: render(statement!("append")),
+            append_synced: render(statement!("append_synced")),
+            tombstone: render(statement!("tombstone")),
+            fill_placeholder: render(statement!("fill_placeholder")),
+            status_get: render(statement!("status_get")),
+            status_swap: render(statement!("status_swap")),
+            messages: render(statement!("messages")),
+            messages_before: render(statement!("messages_before")),
+            conversations: render(statement!("conversations")),
+            conversations_before: render(statement!("conversations_before")),
+            mark_read: render(statement!("mark_read")),
+            last_inbound_at: render(statement!("last_inbound_at")),
+            message: render(statement!("message")),
+            record_window_event: render(statement!("record_window_event")),
+            window_events: render(statement!("window_events")),
+            window_events_before: render(statement!("window_events_before")),
+            set_thread_owner: render(statement!("set_thread_owner")),
+            thread_owner: render(statement!("thread_owner")),
+            put_contact: render(statement!("put_contact")),
+            remove_contact: render(statement!("remove_contact")),
+            contact: render(statement!("contact")),
+            contacts: render(statement!("contacts")),
+            contacts_after: render(statement!("contacts_after")),
+            link_identity: render(statement!("link_identity")),
+            identity_links: render(statement!("identity_links")),
+            identities: render(statement!("identities")),
+            erase_lock_purge: render(statement!("erase_lock_purge")),
+            erase_lock_number: render(statement!("erase_lock_number")),
+            unsent: render(statement!("unsent")),
+            fill_senders: render(statement!("fill_senders")),
+            erase_redacting: render(statement!("erase_redacting")),
+            erase_deleting: render(statement!("erase_deleting")),
+            purge_before: render(statement!("purge_before")),
+            trim_conversations: render(statement!("trim_conversations")),
         }
     }
 }
@@ -1285,7 +853,7 @@ impl ConversationStore for PostgresConversationStore {
     }
 
     async fn record_window_event(&self, event: WindowEvent) -> Result<bool, StorageError> {
-        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.window_event)))
+        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.record_window_event)))
             .bind(event.conversation.phone_number_id.as_str())
             .bind(event.id.as_str())
             .bind(event.conversation.contact.as_str())
@@ -1326,7 +894,7 @@ impl ConversationStore for PostgresConversationStore {
         key: &ConversationKey,
         ownership: ThreadOwnership,
     ) -> Result<bool, StorageError> {
-        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.set_owner)))
+        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.set_thread_owner)))
             .bind(key.phone_number_id.as_str())
             .bind(key.contact.as_str())
             .bind(owner_str(ownership.owner)?)
@@ -1343,7 +911,7 @@ impl ConversationStore for PostgresConversationStore {
         &self,
         key: &ConversationKey,
     ) -> Result<Option<ThreadOwnership>, StorageError> {
-        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.owner)))
+        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.thread_owner)))
             .bind(key.phone_number_id.as_str())
             .bind(key.contact.as_str())
             .fetch_optional(&self.pool)
@@ -1466,12 +1034,14 @@ impl ConversationStore for PostgresConversationStore {
             (&self.sql.erase_redacting, StoredMessage::ERASED)
         };
         let mut tx = self.pool.begin().await.map_err(backend)?;
-        let [purge, number] = &self.sql.erase_locks;
-        sqlx::query(AssertSqlSafe(Arc::clone(purge)))
+        // The purge lock shared, then the number lock exclusive: see the
+        // module docs. Each its own statement, so the deletion's snapshot
+        // is taken after both are held.
+        sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.erase_lock_purge)))
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        sqlx::query(AssertSqlSafe(Arc::clone(number)))
+        sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.erase_lock_number)))
             .bind(phone_number_id.as_str())
             .execute(&mut *tx)
             .await
@@ -1533,19 +1103,14 @@ impl ConversationStore for PostgresConversationStore {
         phone_number_id: Option<&PhoneNumberId>,
         cutoff: OffsetDateTime,
     ) -> Result<Purged, StorageError> {
-        let mut tx = self.pool.begin().await.map_err(backend)?;
-        sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.purge_lock)))
-            .execute(&mut *tx)
+        // One call: the function takes the purge lock, exclusive, then
+        // purges (migration 5).
+        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.purge_before)))
+            .bind(cutoff)
+            .bind(phone_number_id.map(PhoneNumberId::as_str))
+            .fetch_one(&self.pool)
             .await
             .map_err(backend)?;
-        let query = match phone_number_id {
-            None => sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.purge_all))).bind(cutoff),
-            Some(number) => sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.purge_number)))
-                .bind(cutoff)
-                .bind(number.as_str()),
-        };
-        let row = query.fetch_one(&mut *tx).await.map_err(backend)?;
-        tx.commit().await.map_err(backend)?;
         Ok(Purged {
             messages: count(&row, 0)?,
             conversations: count(&row, 1)?,
@@ -1564,24 +1129,16 @@ impl ConversationStore for PostgresConversationStore {
         phone_number_id: Option<&PhoneNumberId>,
         keep_last: usize,
     ) -> Result<Purged, StorageError> {
-        // The purge lock, exclusive: a trim takes its rows' locks in the
-        // order of its plan, like a purge, so trims, purges and erasures
-        // take turns (see the module docs).
-        let mut tx = self.pool.begin().await.map_err(backend)?;
-        sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.purge_lock)))
-            .execute(&mut *tx)
+        // One call: the function takes the purge lock, exclusive (a trim
+        // takes its rows' locks in the order of its plan, like a purge, so
+        // trims, purges and erasures take turns: see the module docs), then
+        // trims (migration 5).
+        let row = sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.trim_conversations)))
+            .bind(to_i64(keep_last))
+            .bind(phone_number_id.map(PhoneNumberId::as_str))
+            .fetch_one(&self.pool)
             .await
             .map_err(backend)?;
-        let query = match phone_number_id {
-            None => {
-                sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.trim_all))).bind(to_i64(keep_last))
-            }
-            Some(number) => sqlx::query(AssertSqlSafe(Arc::clone(&self.sql.trim_number)))
-                .bind(to_i64(keep_last))
-                .bind(number.as_str()),
-        };
-        let row = query.fetch_one(&mut *tx).await.map_err(backend)?;
-        tx.commit().await.map_err(backend)?;
         Ok(Purged {
             messages: count(&row, 0)?,
             conversations: count(&row, 1)?,
@@ -1632,6 +1189,35 @@ mod tests {
         ));
     }
 
+    /// `sql` without its `--` comments, its whitespace runs one space.
+    fn words(sql: &str) -> String {
+        sql.lines()
+            .map(|line| line.find("--").map_or(line, |i| &line[..i]))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Migration 5 under the default prefix: the purge and trim functions.
+    fn migration_5() -> String {
+        words(&TablePrefix::DEFAULT.render(include_str!(
+            "../../../migrations/0005_conversation_functions.sql"
+        )))
+    }
+
+    /// The body of function `name` of migration 5, from its `BEGIN`.
+    fn function_body(name: &str) -> String {
+        let migration = migration_5();
+        let start = migration
+            .find(&format!("CREATE FUNCTION {name}("))
+            .unwrap_or_else(|| panic!("{name} in migration 5"));
+        let body = &migration[start..];
+        let body = &body[body.find("$$").unwrap() + 2..];
+        body[..body.find("$$").unwrap()].trim().to_owned()
+    }
+
     /// The advisory locks are stable identifiers: replicas of two
     /// revisions must take the same ones (`docs/architecture.md`). `\x77`
     /// is `w`, so a search-and-replace of the prefix cannot rewrite this
@@ -1640,53 +1226,76 @@ mod tests {
     fn the_locks_are_pinned() {
         let sql = Sql::new(&TablePrefix::DEFAULT);
         let number = "'\x77a_messages'::regclass::oid::int4, hashtext(";
+        let purge = "'\x77a_conversations'::regclass::oid::int4, 0";
         assert_eq!(
-            sql.purge_lock.as_ref(),
-            "SELECT pg_advisory_xact_lock('\x77a_conversations'::regclass::oid::int4, 0)"
+            words(&sql.erase_lock_purge),
+            format!("SELECT pg_advisory_xact_lock_shared({purge})")
         );
         assert_eq!(
-            sql.erase_locks[0].as_ref(),
-            "SELECT pg_advisory_xact_lock_shared('\x77a_conversations'::regclass::oid::int4, 0)"
-        );
-        assert_eq!(
-            sql.erase_locks[1].as_ref(),
+            words(&sql.erase_lock_number),
             format!("SELECT pg_advisory_xact_lock({number}$1))")
         );
         assert!(
-            sql.append.starts_with(&format!(
+            words(&sql.append).starts_with(&format!(
                 "WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared({number}$2))), "
             )),
             "{}",
             sql.append
         );
         assert!(
-            sql.append_synced.contains(&format!(
+            words(&sql.append_synced).contains(&format!(
                 "SELECT pg_advisory_xact_lock_shared({number}number)) \
                  FROM unnest($2::text[]) AS number GROUP BY number ORDER BY number"
             )),
             "{}",
             sql.append_synced
         );
+        // The purge and the trim take the purge lock, exclusive, first
+        // thing in their function, which the store calls.
+        for (function, call) in [
+            ("\x77a_conversation_purge_v1", &sql.purge_before),
+            ("\x77a_conversation_trim_v1", &sql.trim_conversations),
+        ] {
+            assert!(
+                function_body(function).starts_with(&format!(
+                    "BEGIN PERFORM pg_advisory_xact_lock({purge}); IF number_id IS NULL THEN "
+                )),
+                "{function}"
+            );
+            assert!(
+                words(call).contains(&format!("FROM {function}($1, $2)")),
+                "{call}"
+            );
+        }
     }
 
     /// A trim of one number ranks and deletes that number's rows only, so
     /// the deletion reads its range of the conversation index, not every
     /// row of the table (the plan a join on `id` alone gets: measured,
     /// a sequential scan of every number's rows); a trim of every number
-    /// is restricted by nothing.
+    /// is restricted by nothing. So is a purge.
     #[test]
     fn a_trim_of_one_number_reads_its_rows_only() {
-        let sql = Sql::new(&TablePrefix::DEFAULT);
+        let trim = function_body("\x77a_conversation_trim_v1");
+        let (every, one) = trim.split_once(" ELSE ").unwrap();
         assert!(
-            sql.trim_number
-                .contains("FROM wa_messages WHERE phone_number_id = $2 ")
-                && sql
-                    .trim_number
-                    .contains("WHERE t.id = r.id AND r.n > $1 AND t.phone_number_id = $2 "),
-            "{}",
-            sql.trim_number
+            one.contains("FROM \x77a_messages WHERE phone_number_id = number_id ")
+                && one.contains(
+                    "WHERE t.id = r.id AND r.n > keep_last AND t.phone_number_id = number_id "
+                ),
+            "{one}"
         );
-        assert!(!sql.trim_all.contains("$2"), "{}", sql.trim_all);
+        let every = every.split_once(" THEN ").unwrap().1;
+        assert!(!every.contains("= number_id"), "{every}");
+        let purge = function_body("\x77a_conversation_purge_v1");
+        let (every, one) = purge.split_once(" ELSE ").unwrap();
+        let every = every.split_once(" THEN ").unwrap().1;
+        assert!(!every.contains("= number_id"), "{every}");
+        assert_eq!(
+            one.matches("AND phone_number_id = number_id").count(),
+            5,
+            "{one}"
+        );
     }
 
     /// The rows an erasure fills the sender of are migration 4's
@@ -1694,22 +1303,25 @@ mod tests {
     /// the index), and skip this crate's own kinds, whose payload is `{}`.
     #[test]
     fn the_unsent_rows_are_the_indexed_ones() {
-        let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let migration = words(include_str!(
             "../../../migrations/0004_conversation_records.sql"
         ));
-        assert!(
-            migration.contains(&format!(
-                "ON {{prefix}}messages (phone_number_id) WHERE {};",
-                words(UNSENT)
-            )),
-            "{UNSENT}"
-        );
+        let index = "ON {prefix}messages (phone_number_id) WHERE ";
+        let start = migration.find(index).unwrap() + index.len();
+        let unsent = &migration[start..];
+        let unsent = &unsent[..unsent.find(';').unwrap()];
         for kind in [StoredMessage::REVOKED, StoredMessage::ERASED] {
-            assert!(UNSENT.contains(&format!("kind_utf8 <> '{kind}'::bytea")));
+            assert!(unsent.contains(&format!("kind_utf8 <> '{kind}'::bytea")));
         }
         let sql = Sql::new(&TablePrefix::DEFAULT);
-        assert!(sql.unsent.ends_with(UNSENT) && sql.fill_senders.ends_with(UNSENT));
+        assert!(
+            words(&sql.unsent).ends_with(&format!("WHERE phone_number_id = $1 AND {unsent}")),
+            "{unsent}"
+        );
+        assert!(
+            words(&sql.fill_senders).ends_with(&format!("AND m.id = t.row_id AND {unsent}")),
+            "{unsent}"
+        );
         let payload = serde_json::json!({"from": "16505551234", "from_user_id": "US.\u{0}"});
         assert_eq!(
             inbound_sender(payload).as_deref(),

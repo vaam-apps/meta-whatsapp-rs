@@ -718,13 +718,13 @@ async fn live_postgres_parallel_migrations_succeed() {
     .fetch_all(&first)
     .await
     .unwrap();
-    assert_eq!(service, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(service, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     let library: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM wa_sqlx_migrations WHERE success ORDER BY version")
             .fetch_all(&first)
             .await
             .unwrap();
-    assert_eq!(library, [1, 2, 3, 4]);
+    assert_eq!(library, [1, 2, 3, 4, 5]);
     // And again, on a migrated database: a no-op. It also proves the lock
     // was released: a session of `first` still holding it would block this
     // forever. (Counting holders in pg_locks would race with other tests:

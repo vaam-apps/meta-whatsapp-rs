@@ -17,6 +17,10 @@
 //! a key strictly increase. A delete leaves a tombstone row (value `NULL`)
 //! until [`PostgresKvStore::purge_expired`], so a writer that drew a version
 //! before a delete still meets a row, takes the conflict arm and re-draws.
+//!
+//! The statements are files under `crates/meta-whatsapp-adapters/sql/postgres/kv/`
+//! (one per operation, embedded at compile time and rendered for the
+//! store's [`TablePrefix`] once, when it is built).
 
 use std::fmt;
 use std::sync::Arc;
@@ -30,12 +34,6 @@ use sqlx::{AssertSqlSafe, PgPool, Row};
 use time::OffsetDateTime;
 
 use super::{TablePrefix, backend};
-
-/// How long a tombstone or expired row survives before
-/// [`PostgresKvStore::purge_expired`] may remove it. It only has to outlast
-/// one in-flight statement (the window between drawing a version and
-/// inserting); ten minutes is orders of magnitude more than that.
-const PURGE_GRACE: &str = "10 minutes";
 
 /// `KvStore` over a Postgres pool. Cheap to clone (the pool is shared).
 ///
@@ -58,7 +56,9 @@ impl fmt::Debug for PostgresKvStore {
     }
 }
 
-/// The statements, rendered once per store with its prefix.
+/// The statements, rendered once per store with its prefix. Each is a file
+/// under `crates/meta-whatsapp-adapters/sql/postgres/kv/`, which says what it
+/// does and binds.
 struct Sql {
     get: Arc<str>,
     put: Arc<str>,
@@ -69,101 +69,27 @@ struct Sql {
     purge: Arc<str>,
 }
 
-/// A row is live when it is not a tombstone and has not expired by the
-/// server's clock.
-const LIVE: &str = "value IS NOT NULL AND (expires_at IS NULL OR expires_at > now())";
-
-/// The last instant `OffsetDateTime` represents at Postgres' precision.
-const LAST_INSTANT: &str = "9999-12-31 23:59:59.999999+00";
-
 /// Longest TTL sent to Postgres: 10 000 years in microseconds. Anything
-/// longer already means "never" (it lands after [`LAST_INSTANT`]), and the
-/// cap keeps `now() + ttl` inside Postgres' interval and timestamp ranges —
-/// the planner may evaluate that sum while planning, before the `CASE` that
-/// would have discarded it.
+/// longer already means "never" (it lands after the last instant
+/// `OffsetDateTime` represents, which the statements map to "never"), and
+/// the cap keeps `now() + ttl` inside Postgres' interval and timestamp
+/// ranges — the planner may evaluate that sum while planning, before the
+/// `CASE` that would have discarded it.
 const MAX_AFTER_US: i64 = 10_000 * 366 * 24 * 3600 * 1_000_000;
 
 impl Sql {
     fn new(prefix: &TablePrefix) -> Self {
-        let kv = prefix.table("kv");
-        let seq = prefix.table("kv_version_seq");
-        // Expiry parameters, shared by the writes: `after` (microseconds,
-        // BIGINT) and `at` (TIMESTAMPTZ); both NULL means "never". A TTL
-        // that lands after year 9999 by the server's clock is also "never",
-        // as in `MemoryKvStore`: `OffsetDateTime` could not read it back, so
-        // storing it would make the key unreadable.
-        let new_exp = |after: u8, at: u8| {
-            let deadline = format!("now() + ${after}::bigint * interval '1 microsecond'");
-            format!(
-                "COALESCE(${at}::timestamptz, \
-                   CASE WHEN {deadline} > timestamptz '{LAST_INSTANT}' THEN NULL ELSE {deadline} END)"
-            )
-        };
+        let render = |template: &str| -> Arc<str> { Arc::from(prefix.render(template)) };
         Self {
-            get: arc(format!(
-                "SELECT value, version, expires_at FROM {kv} \
-                 WHERE namespace = $1 AND key = $2 AND {LIVE}"
-            )),
-            // $1 ns, $2 key, $3 value, $4 after_us, $5 at, $6 keep
-            put: arc(format!(
-                "INSERT INTO {kv} AS kv (namespace, key, value, version, expires_at, updated_at) \
-                 VALUES ($1, $2, $3, nextval('{seq}'), {exp}, now()) \
-                 ON CONFLICT (namespace, key) DO UPDATE SET \
-                   value = EXCLUDED.value, \
-                   version = nextval('{seq}'), \
-                   expires_at = CASE \
-                     WHEN NOT $6 THEN EXCLUDED.expires_at \
-                     WHEN kv.value IS NOT NULL AND (kv.expires_at IS NULL OR kv.expires_at > now()) \
-                       THEN kv.expires_at \
-                     ELSE NULL END, \
-                   updated_at = now() \
-                 RETURNING version",
-                exp = new_exp(4, 5)
-            )),
-            // $1 ns, $2 key, $3 value, $4 after_us, $5 at
-            put_if_absent: arc(format!(
-                "INSERT INTO {kv} AS kv (namespace, key, value, version, expires_at, updated_at) \
-                 VALUES ($1, $2, $3, nextval('{seq}'), {exp}, now()) \
-                 ON CONFLICT (namespace, key) DO UPDATE SET \
-                   value = EXCLUDED.value, \
-                   version = nextval('{seq}'), \
-                   expires_at = EXCLUDED.expires_at, \
-                   updated_at = now() \
-                 WHERE kv.value IS NULL OR (kv.expires_at IS NOT NULL AND kv.expires_at <= now()) \
-                 RETURNING version",
-                exp = new_exp(4, 5)
-            )),
-            // $1 ns, $2 key, $3 expected, $4 value, $5 after_us, $6 at, $7 keep
-            cas_set: arc(format!(
-                "UPDATE {kv} SET \
-                   value = $4, \
-                   version = nextval('{seq}'), \
-                   expires_at = CASE WHEN $7 THEN expires_at ELSE {exp} END, \
-                   updated_at = now() \
-                 WHERE namespace = $1 AND key = $2 AND version = $3 AND {LIVE} \
-                 RETURNING version",
-                exp = new_exp(5, 6)
-            )),
-            // $1 ns, $2 key, $3 expected
-            cas_delete: arc(format!(
-                "UPDATE {kv} SET value = NULL, expires_at = NULL, updated_at = now() \
-                 WHERE namespace = $1 AND key = $2 AND version = $3 AND {LIVE}"
-            )),
-            delete: arc(format!(
-                "UPDATE {kv} SET value = NULL, expires_at = NULL, updated_at = now() \
-                 WHERE namespace = $1 AND key = $2 AND {LIVE}"
-            )),
-            purge: arc(format!(
-                "DELETE FROM {kv} \
-                 WHERE (value IS NULL OR expires_at <= now()) \
-                   AND updated_at < now() - interval '{PURGE_GRACE}'"
-            )),
+            get: render(include_str!("../../../sql/postgres/kv/get.sql")),
+            put: render(include_str!("../../../sql/postgres/kv/put.sql")),
+            put_if_absent: render(include_str!("../../../sql/postgres/kv/put_if_absent.sql")),
+            cas_set: render(include_str!("../../../sql/postgres/kv/cas_set.sql")),
+            cas_delete: render(include_str!("../../../sql/postgres/kv/cas_delete.sql")),
+            delete: render(include_str!("../../../sql/postgres/kv/delete.sql")),
+            purge: render(include_str!("../../../sql/postgres/kv/purge.sql")),
         }
     }
-}
-
-fn arc(sql: String) -> Arc<str> {
-    Arc::from(sql)
 }
 
 /// An [`Expiry`] as the `(after_us, at, keep)` parameter triple.
@@ -202,7 +128,8 @@ impl ExpiryParams {
 
 /// A TTL in whole microseconds (Postgres' resolution), rounded **up** so a
 /// sub-microsecond TTL is not dead on arrival, and capped at
-/// [`MAX_AFTER_US`] (the SQL turns anything past year 9999 into "never").
+/// [`MAX_AFTER_US`] (the statements turn anything past year 9999 into
+/// "never").
 fn after_micros(d: Duration) -> i64 {
     let micros = d.as_nanos().div_ceil(1_000);
     i64::try_from(micros).map_or(MAX_AFTER_US, |m| m.min(MAX_AFTER_US))

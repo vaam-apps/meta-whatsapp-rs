@@ -785,13 +785,20 @@ async fn migrations(url: &DatabaseUrl, mode: MigrateMode) -> Check {
     use meta_whatsapp_rs::adapters::store::postgres::sqlx;
     use sqlx::migrate::Migrate as _;
 
+    /// Whether a migration history table exists
+    /// (`sql/doctor/table_exists.sql`).
+    const TABLE_EXISTS: &str = include_str!("../sql/doctor/table_exists.sql");
+
     /// `(applied (version, checksum), dirty)` of `table`, `None` when it
-    /// does not exist. `SELECT`s only.
+    /// does not exist. `SELECT`s only: the existence check is this crate's
+    /// `sql/doctor/table_exists.sql`; the history is read by sqlx's own
+    /// `Migrate` (`dirty_version`, `list_applied_migrations`), the reads
+    /// `migrate` makes, so that the check and the migrations agree.
     async fn history(
         pool: &sqlx::PgPool,
         table: &str,
     ) -> Result<Option<(Vec<(i64, Vec<u8>)>, Option<i64>)>, &'static str> {
-        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        let exists: bool = sqlx::query_scalar(TABLE_EXISTS)
             .bind(table)
             .fetch_one(pool)
             .await

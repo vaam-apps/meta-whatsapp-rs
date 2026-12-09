@@ -20,7 +20,7 @@ items = "S1 (server core), B1 (bot framework), U4 (upstream issues)"
 
 [[wave]]
 wave = "2"
-items = "S2, S2b, S3, S4, S8; U1–U3 in the cratestack repository; L4, L5, L7 (the `ConversationStore` port change and the inbox's use of it, before M2); the library batches L8–L29, which may start here and run alongside every later wave; B1b, B1c (the bot framework's follow-ups)"
+items = "S2, S2b, S3, S4, S8; U1–U3 in the cratestack repository; L4, L5, L7 (the `ConversationStore` port change and the inbox's use of it, before M2); the library batches L8–L30, which may start here and run alongside every later wave; B1b, B1c (the bot framework's follow-ups)"
 
 [[wave]]
 wave = "3"
@@ -184,7 +184,7 @@ decisive = "a test workspace resolves a newer 0.9 patch release beside CrateStac
 
 [[item]]
 id = "U4"
-done = false
+done = true
 title = "Issues for CrateStack's model gaps"
 rows = []
 after = "nothing."
@@ -702,6 +702,15 @@ rows = [140]
 after = "nothing."
 decisive = "the page's `connect` request example as exact JSON; an id that is not digits never reaches the transport; no option, no key."
 kind = "additive (an option on the calling calls, as L16a's `OutboundMessage::messaging_account_id`)."
+
+[[item]]
+id = "L30"
+done = true
+title = "The stores' SQL in `.sql` files, multi-round-trip transactions as Postgres functions"
+rows = []
+after = "nothing."
+decisive = "every Postgres and SQLite statement of the library adapters and of the service's Postgres store is a `.sql` file the store embeds (a test walks each `sql/` tree: one statement, every table through the prefix, every file embedded); the conformance suites and the live tests pass unchanged against the functions of the adapters' migration 5 and the service store's migration 12; the expand-only check refuses `CREATE OR REPLACE` and `DROP FUNCTION`."
+kind = "additive (two migrations that add functions and change no table; a previous release's `migrate` refuses a migrated database, as with any new migration)."
 
 [[item]]
 id = "M2a"

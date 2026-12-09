@@ -22,7 +22,7 @@ The table has one row per identifier. It is split into parts:
 - [Rows 1 to 26](stable-identifiers/rows-1-26.md), from `wa-rs/token-vault/v1`
 - [Rows 27 to 37](stable-identifiers/rows-27-37.md), from `meta-whatsapp-server/outbox-key/v1`
 - [Rows 38 to 49](stable-identifiers/rows-38-49.md), from `wa_server_signup_attempts`
-- [Rows 50 to 53](stable-identifiers/rows-50-53.md), from `wa.bot.jobs`
+- [Rows 50 to 54](stable-identifiers/rows-50-53.md), from `wa.bot.jobs`
 
 Library store namespaces are `wa.<module>[.<purpose>]` (`wa.token`,
 `wa.otp.rate`, `wa.webhook.dedup`, `wa.bot.cooldown`): a new typed store
