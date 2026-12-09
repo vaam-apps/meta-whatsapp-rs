@@ -12,6 +12,22 @@ matrix, [docs/parity.md](docs/parity.md) and
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) for the decisions (all but one
 decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
 
+### Changed (CrateStack 0.23)
+
+- **CrateStack 0.17.2 → 0.23.1** (roadmap S12's upgrade path): every
+  `cratestack*` requirement moves to `~0.23.1` (the workspace's
+  `cratestack-api`, `meta-whatsapp-server-store-cratestack`'s
+  `cratestack-pg`), the lock resolves them all to 0.23.1, and CrateStack's
+  `chrono` dependency gives way to `jiff`. Neither adapter's code changes:
+  the `version` procedure and the system-principal spike compile and pass
+  as they were. Not served yet (S13), so nothing changes on the wire.
+- **serde_json 1.0.157** (RUSTSEC-2026-0649, -0650, -0659) and serde
+  1.0.230 (1.0.229 was yanked).
+- **`deny.toml` ignores RUSTSEC-2026-0459** (the SQLite that sqlx-sqlite
+  0.9.0 bundles) until CrateStack relaxes its `sqlx = "=0.9.0"` pin
+  (roadmap U3) and the workspace moves to sqlx 0.9.1; only the deployer's
+  own database file is ever opened.
+
 ### Added (roadmap M5k, slice 2)
 
 - **The bot over HTTP** (roadmap M5k; D460 to D467, decided by the coordinator

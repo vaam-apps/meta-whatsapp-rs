@@ -1,6 +1,6 @@
 name: CrateStack release watch
 
-# Roadmap S12. The cratestack* crates are pinned to one minor (`~0.17.2`;
+# Roadmap S12. The cratestack* crates are pinned to one minor (`~0.23.1`;
 # crates/meta-whatsapp-rs/tests/cratestack_pins.rs keeps them so), and a
 # minor of 0.x may break the generated code, so a new minor is one upgrade
 # pull request through the review pipeline. This job only opens the issue
