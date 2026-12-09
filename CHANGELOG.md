@@ -38,8 +38,8 @@ decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
   purge lock taken first, the same statements. It changes no table; an
   instance of the previous revision keeps working beside it, but its
   `migrate` refuses the migrated database (`VersionMissing(5)`). The
-  function names are stable identifiers (a change is a `_v2`), added and
-  awaiting the owner's confirmation before the first release.
+  function names are stable identifiers (a change is a `_v2`), confirmed
+  by the owner on 2026-12-09.
 - **`meta-whatsapp-server-store-postgres`: every statement is a file** of
   its `sql/<area>/<operation>.sql`, embedded with `include_str!` (no SQL
   text, `format!` or column-list constant left in its Rust), and the
@@ -52,8 +52,8 @@ decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
   `wa_server_admin_idempotency_claim_v1`, `wa_server_event_insert_v1`
   (the outbox insert, its 2 s `lock_timeout` a setting of the function),
   `wa_server_webhook_endpoint_create_v1`, `wa_server_webhook_fan_out_v1`
-  and `wa_server_webhook_settle_v1` (names pending the owner's
-  confirmation). The expand-only check now searches only trigger
+  and `wa_server_webhook_settle_v1` (stable identifiers, confirmed by
+  the owner on 2026-12-09). The expand-only check now searches only trigger
   functions' bodies and the statements, and allows `CREATE FUNCTION
   wa_server_<area>_<op>_v<n>`, never `CREATE OR REPLACE` or `DROP`.
 

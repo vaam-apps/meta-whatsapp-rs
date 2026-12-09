@@ -13,8 +13,8 @@
 -- `CREATE OR REPLACE` of a function a release calls (two releases run side
 -- by side during a rolling deploy). They resolve the tables as the
 -- backend's statements do, by the caller's `search_path` (no `SET
--- search_path`). The names are pending the owner's confirmation as stable
--- identifiers (docs/architecture.md).
+-- search_path`). The names are stable identifiers, confirmed by the owner
+-- on 2026-12-09 (docs/architecture.md).
 --
 -- The statements that call them are the backend's `sql/` files.
 

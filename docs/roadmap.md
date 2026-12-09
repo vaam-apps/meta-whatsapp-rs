@@ -22,7 +22,6 @@ Each item is one pull request. The pull request:
 - **U1. Domain errors in CrateStack** After: nothing. The owner merges it (§ Owner touchpoints).
 - **U2. A `tls-aws-lc-rs` feature on `cratestack-sqlx`** After: nothing. The owner merges it.
 - **U3. Relax CrateStack's `sqlx = "=0.9.0"` pin to `~0.9`** After: nothing. The owner merges it.
-- **U4. Issues for CrateStack's model gaps** After: nothing.
 
 ## The service's modular split (S)
 
