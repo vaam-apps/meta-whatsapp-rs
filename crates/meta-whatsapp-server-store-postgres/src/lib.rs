@@ -20,6 +20,13 @@
 //! `tests/live_postgres.rs`). The binary, `meta-whatsapp-server`, compiles it
 //! in with its `store-postgres` feature.
 //!
+//! Every statement it runs is a file of its `sql/` (`sql/<area>/<operation>.sql`,
+//! embedded at compile time), each with a header saying what it does and
+//! its parameters; the transactions that ran several statements one round
+//! trip at a time are, where their locks, answers and errors stay the
+//! same, one call each of a function migration 12 creates
+//! (`wa_server_<area>_<op>_v1`, stable identifiers).
+//!
 //! It depends on the facade (sqlx through
 //! `meta_whatsapp_rs::adapters::store::postgres::sqlx`) and on the
 //! service's core, never on the service's HTTP crates.
@@ -27,6 +34,7 @@
 mod events;
 mod notify;
 mod postgres;
+mod sql;
 mod webhooks;
 
 pub use events::{ERASE_SQL, PgEventStore};

@@ -20,7 +20,7 @@
 //! while the binding it was routed by ([`GuardedBinding`]: the number,
 //! under the WABA it was bound under; else the WABA) still names it and
 //! that WABA's binding, as it is then, is one the event may reach
-//! ([`RouteGuard::admits`], as `binding_admits` writes it in SQL): for an
+//! ([`RouteGuard::admits`], as `wa_server_event_insert_v1` writes it in SQL): for an
 //! event Meta dated ([`RouteGuard::not_after`]), the binding began by its
 //! second (`attached_at < to_timestamp(n + 1)`, `n` the event's Unix
 //! second), or, when the WABA had a previous tenant
@@ -61,6 +61,12 @@
 //! `tenant_id`, which no other index leads with, so the plan is that index
 //! or a scan, whatever the column's statistics). A row a replica of a
 //! release before it inserted has none.
+//!
+//! **Each statement is a file** of this crate's `sql/events/`, its header
+//! saying what it does. The insert is one call (`insert.sql`) of migration
+//! 12's `wa_server_event_insert_v1` (`migrations/0012_store_functions.sql`),
+//! which runs what its transaction ran, statement by statement: the dedup
+//! key given up, then the guarded insert, under a `lock_timeout` of 2 s.
 
 use std::time::Duration;
 
@@ -77,6 +83,8 @@ use meta_whatsapp_server_core::outbox::{
     RECEIVED_MEDIA_ROWS, ReceivedMedia, RouteGuard, StoredEvent,
 };
 use meta_whatsapp_server_core::store::StoreResult;
+
+use crate::sql;
 
 /// Every log line of the Postgres outbox: the target of the module it was
 /// in before roadmap S7 split the crates (an operator's filters name it).
@@ -159,61 +167,13 @@ fn i64_of(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// The insert's [`RouteGuard::admits`], over the binding row `alias` of
-/// `wa_server_wabas`: with `$9` and `$13` the guard's
-/// [`DatedBounds`](meta_whatsapp_server_core::outbox::DatedBounds)
-/// (`first_onboarding`, `after_move`: NULL for an undated event) and `$14`
-/// its `undated_moved_by`. A dated event's binding began before `$9`'s
-/// second when the WABA had no previous tenant, before `$13`'s when it had
-/// one; an undated event reaches a binding with a previous tenant only once
-/// that tenant left by `$14` (always without `$14`). The rule is the
-/// core's; this picks between the bounds it computed, by the row.
-fn binding_admits(alias: &str) -> String {
-    format!(
-        "(CASE \
-           WHEN $9::bigint IS NULL THEN ( \
-             $14::timestamptz IS NULL \
-             OR {alias}.previous_tenant_unbound_at IS NULL \
-             OR {alias}.previous_tenant_unbound_at <= $14::timestamptz) \
-           WHEN {alias}.previous_tenant_unbound_at IS NULL \
-             THEN {alias}.attached_at < to_timestamp($9::bigint) \
-           ELSE {alias}.attached_at < to_timestamp($13::bigint) \
-         END)"
-    )
-}
-
 #[async_trait]
 impl Outbox for PgEventStore {
-    // One statement and its sixteen parameters, read top to bottom.
-    #[allow(clippy::too_many_lines)]
     async fn insert(&self, event: &NewEvent) -> StoreResult<Option<i64>> {
         let data_bytes = i32::try_from(event.data.len())
             .map_err(|_| StorageError::Backend(anyhow::anyhow!("an event over 2 GiB")))?;
         // `NULL` for an event that names nobody (outside the partial index).
         let contacts = Some(event.contacts()).filter(|contacts| !contacts.is_empty());
-        let mut tx = self.pool.begin().await.map_err(backend)?;
-        // A connection of the pool the API shares waits at most this long
-        // for a lock (security review M2).
-        sqlx::query("SET LOCAL lock_timeout = '2s'")
-            .execute(&mut *tx)
-            .await
-            .map_err(backend)?;
-        // A keyless event's earlier occurrence whose dedup window ended
-        // (both on the webhook pipeline's clock) gives the key up and keeps
-        // its row: this one is a new occurrence, not a redelivery. A
-        // statement of its own, so the insert below sees the key free. A
-        // library key's row (`dedup_until` null) never gives it up.
-        if let (Some(key), Some(window)) = (event.dedup_key.as_deref(), event.dedup_window) {
-            sqlx::query(
-                "UPDATE wa_server_events SET dedup_key = NULL \
-                 WHERE dedup_key = $1 AND dedup_until <= $2",
-            )
-            .bind(key)
-            .bind(window.now)
-            .execute(&mut *tx)
-            .await
-            .map_err(busy_or_backend)?;
-        }
         // The tenant the insert checks: only a routed one with its guard
         // (a tenant without a guard is operator-only).
         let (guarded, guard) = match (&event.tenant, &event.route_guard) {
@@ -235,54 +195,11 @@ impl Outbox for PgEventStore {
         // under `CurrentHolder`).
         let bounds = guard.and_then(RouteGuard::dated_bounds);
         let undated_moved_by = guard.and_then(|guard| guard.after_move.undated_moved_by);
-        // 1. The tenant, while the binding the event was routed by (its
-        //    number, under the WABA it was bound under; else its WABA)
-        //    still names it, and that WABA's binding is one the event may
-        //    reach: the port's `RouteGuard`, applied by `binding_admits`.
-        //    Locked, so an unbinding waits for this commit (a number's WABA
-        //    cannot go while the number is locked: deleting it deletes the
-        //    number).
-        // 2. Nothing when the dedup key is stored (no sequence drawn).
-        // 3. The stream's next sequence: its row stays locked until the
-        //    commit, so the stream's inserts commit in order.
-        let sql = format!(
-            "WITH owner AS ( \
-               SELECT CASE \
-                 WHEN $3::text IS NULL THEN NULL \
-                 WHEN $11::text IS NOT NULL THEN ( \
-                   SELECT n.tenant_id FROM wa_server_numbers n \
-                   WHERE n.phone_number_id = $11 AND n.tenant_id = $3 AND n.waba_id = $12 \
-                     AND EXISTS ( \
-                       SELECT 1 FROM wa_server_wabas nw \
-                       WHERE nw.waba_id = n.waba_id AND nw.tenant_id = $3 \
-                         AND {number_admits}) \
-                   FOR KEY SHARE) \
-                 ELSE ( \
-                   SELECT w.tenant_id FROM wa_server_wabas w \
-                   WHERE w.waba_id = $12 AND w.tenant_id = $3 AND {waba_admits} \
-                   FOR KEY SHARE) \
-               END AS tenant_id \
-             ), fresh AS ( \
-               SELECT owner.tenant_id FROM owner \
-               WHERE $2::text IS NULL \
-                  OR NOT EXISTS (SELECT 1 FROM wa_server_events WHERE dedup_key = $2) \
-             ), drawn AS ( \
-               INSERT INTO wa_server_event_streams AS s (stream, last_sequence) \
-               SELECT COALESCE(fresh.tenant_id, ''), 1 FROM fresh \
-               ON CONFLICT (stream) DO UPDATE SET last_sequence = s.last_sequence + 1 \
-               RETURNING s.last_sequence \
-             ) \
-             INSERT INTO wa_server_events \
-             (tenant_id, sequence, id, dedup_key, dedup_until, phone_number_id, waba_id, \
-              event_type, data, data_bytes, media_id, contacts) \
-             SELECT fresh.tenant_id, drawn.last_sequence, $1, $2, $10, $4, $5, $6, $7::json, $8, $15, \
-                    $16::text[] \
-             FROM fresh, drawn \
-             ON CONFLICT (dedup_key) DO NOTHING RETURNING sequence, tenant_id",
-            number_admits = binding_admits("nw"),
-            waba_admits = binding_admits("w"),
-        );
-        let inserted: Option<(i64, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        // One call (`sql/events/insert.sql`): a keyless event's earlier
+        // occurrence whose dedup window ended (both on the webhook
+        // pipeline's clock) gives the key up ($2 and $17), then the guarded
+        // insert, in one transaction. Contention anywhere in it is `Busy`.
+        let inserted: Option<(i64, Option<String>)> = sqlx::query_as(sql::events::INSERT)
             .bind(&event.id)
             .bind(event.dedup_key.as_deref())
             .bind(guarded)
@@ -299,10 +216,10 @@ impl Outbox for PgEventStore {
             .bind(undated_moved_by)
             .bind(event.received_media().map(MediaId::into_inner))
             .bind(contacts)
-            .fetch_optional(&mut *tx)
+            .bind(event.dedup_window.map(|window| window.now))
+            .fetch_optional(&self.pool)
             .await
             .map_err(busy_or_backend)?;
-        tx.commit().await.map_err(backend)?;
         let Some((sequence, tenant)) = inserted else {
             return Ok(None);
         };
@@ -334,43 +251,16 @@ impl Outbox for PgEventStore {
         // properties if this query changes: no `PARTITION BY`, no window
         // function that needs the partition's end (`ntile`,
         // `percent_rank`, …).
-        let rows = sqlx::query(
-            "WITH bounds AS ( \
-               SELECT COALESCE(max(purged_through), 0) AS purged_through, \
-                      COALESCE(max(last_sequence), 0) AS high_water \
-               FROM wa_server_event_streams WHERE stream = $1 \
-             ), candidates AS ( \
-               SELECT e.sequence, \
-                      row_number() OVER w AS n, \
-                      sum(e.data_bytes) OVER w AS running \
-               FROM wa_server_events e, bounds b \
-               WHERE e.stream = $1 AND e.sequence > COALESCE($2::bigint, b.purged_through) \
-                 AND ($3::text[] IS NULL OR e.event_type = ANY($3)) \
-                 AND ($4::text IS NULL OR e.phone_number_id = $4) \
-               WINDOW w AS (ORDER BY e.sequence ROWS UNBOUNDED PRECEDING) \
-               ORDER BY e.sequence LIMIT $5 + 1 \
-             ), kept AS ( \
-               SELECT sequence FROM candidates \
-               WHERE n <= $5 AND (n = 1 OR running <= $6) \
-             ) \
-             SELECT b.purged_through, b.high_water, \
-                    (SELECT count(*) FROM candidates) > (SELECT count(*) FROM kept) AS more, \
-                    e.sequence, e.id, e.tenant_id, e.phone_number_id, e.waba_id, \
-                    e.event_type, e.data::text AS data, e.created_at \
-             FROM bounds b \
-             LEFT JOIN kept k ON true \
-             LEFT JOIN wa_server_events e ON e.stream = $1 AND e.sequence = k.sequence \
-             ORDER BY e.sequence",
-        )
-        .bind(query.tenant.as_str())
-        .bind(query.after)
-        .bind(query.types.as_deref())
-        .bind(query.phone_number_id.as_ref().map(PhoneNumberId::as_str))
-        .bind(i64_of(query.limit))
-        .bind(i64_of(query.max_bytes))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?;
+        let rows = sqlx::query(sql::events::PAGE)
+            .bind(query.tenant.as_str())
+            .bind(query.after)
+            .bind(query.types.as_deref())
+            .bind(query.phone_number_id.as_ref().map(PhoneNumberId::as_str))
+            .bind(i64_of(query.limit))
+            .bind(i64_of(query.max_bytes))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
         let first = rows.first().ok_or_else(|| corrupt("purged_through"))?;
         let purged_through: i64 = get(first, "purged_through")?;
         let high_water: i64 = get(first, "high_water")?;
@@ -395,30 +285,14 @@ impl Outbox for PgEventStore {
         // line once large) is never selected, so its pages are not read.
         // One row more than `limit` tells `more`; the scan streams over
         // the primary key's order and the `LIMIT` stops it.
-        let rows = sqlx::query(
-            "WITH bounds AS ( \
-               SELECT COALESCE(max(purged_through), 0) AS purged_through, \
-                      COALESCE(max(last_sequence), 0) AS high_water \
-               FROM wa_server_event_streams WHERE stream = $1 \
-             ), page AS ( \
-               SELECT e.sequence, e.id, e.tenant_id, e.event_type \
-               FROM wa_server_events e, bounds b \
-               WHERE e.stream = $1 AND e.sequence > COALESCE($2::bigint, b.purged_through) \
-                 AND ($3::text[] IS NULL OR e.event_type = ANY($3)) \
-               ORDER BY e.sequence LIMIT $4 + 1 \
-             ) \
-             SELECT b.purged_through, b.high_water, \
-                    p.sequence, p.id, p.tenant_id, p.event_type \
-             FROM bounds b LEFT JOIN page p ON true \
-             ORDER BY p.sequence",
-        )
-        .bind(query.tenant.as_str())
-        .bind(query.after)
-        .bind(query.types.as_deref())
-        .bind(i64_of(query.limit))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?;
+        let rows = sqlx::query(sql::events::HEADERS_AFTER)
+            .bind(query.tenant.as_str())
+            .bind(query.after)
+            .bind(query.types.as_deref())
+            .bind(i64_of(query.limit))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
         let first = rows.first().ok_or_else(|| corrupt("purged_through"))?;
         let purged_through: i64 = get(first, "purged_through")?;
         let high_water: i64 = get(first, "high_water")?;
@@ -450,16 +324,12 @@ impl Outbox for PgEventStore {
         // By the unique `id`, and in the tenant's own stream only: another
         // tenant's row, or an operator-only one (`tenant_id` NULL), is not
         // read.
-        let row = sqlx::query(
-            "SELECT sequence, id, tenant_id, phone_number_id, waba_id, event_type, \
-                    data::text AS data, created_at \
-             FROM wa_server_events WHERE id = $1 AND tenant_id = $2",
-        )
-        .bind(id)
-        .bind(tenant.as_str())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(sql::events::GET)
+            .bind(id)
+            .bind(tenant.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(backend)?;
         row.as_ref().map(event_row).transpose().map(Option::flatten)
     }
 
@@ -471,27 +341,11 @@ impl Outbox for PgEventStore {
         // Per stream, the prefix of sequences up to its newest event past
         // the cutoff: a clock step never leaves an older event behind a
         // purged one.
-        let deleted: i64 = sqlx::query_scalar(
-            "WITH cut AS ( \
-               SELECT stream, max(sequence) AS through FROM wa_server_events \
-               WHERE created_at < clock_timestamp() - $1::bigint * interval '1 millisecond' \
-               GROUP BY stream \
-             ), gone AS ( \
-               DELETE FROM wa_server_events e USING cut \
-               WHERE e.stream = cut.stream AND e.sequence <= cut.through \
-               RETURNING 1 \
-             ), marked AS ( \
-               UPDATE wa_server_event_streams s \
-               SET purged_through = GREATEST(s.purged_through, cut.through) \
-               FROM cut WHERE s.stream = cut.stream \
-               RETURNING 1 \
-             ) \
-             SELECT count(*) FROM gone",
-        )
-        .bind(millis)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(busy_or_backend)?;
+        let deleted: i64 = sqlx::query_scalar(sql::events::PURGE)
+            .bind(millis)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(busy_or_backend)?;
         Ok(u64::try_from(deleted).unwrap_or_default())
     }
 
@@ -499,15 +353,12 @@ impl Outbox for PgEventStore {
         // Every stream's rows, the operator-only ones included, by the
         // partial index on `media_id`: never a scan of the rows' data.
         let limit = i64::try_from(RECEIVED_MEDIA_ROWS).unwrap_or(i64::MAX);
-        let rows = sqlx::query(
-            "SELECT tenant_id, phone_number_id, created_at FROM wa_server_events \
-             WHERE media_id = $1 ORDER BY created_at DESC LIMIT $2",
-        )
-        .bind(media_id.as_str())
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?;
+        let rows = sqlx::query(sql::events::RECEIVED_MEDIA)
+            .bind(media_id.as_str())
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
         rows.iter()
             .map(|row| {
                 Ok(ReceivedMedia {
@@ -545,13 +396,11 @@ impl Outbox for PgEventStore {
     }
 }
 
-/// [`Outbox::erase_contacts`]'s statement: `$1` the tenant, `$2` the
-/// number, `$3` the identities. The tenant's own rows only: `tenant_id =
-/// $1` never matches an operator-only row (`NULL`). The tenant is read by
-/// `tenant_id` (no index leads with it), not `stream` (the primary key's
-/// first column), so that the planner's only index is
-/// `wa_server_events_contacts_idx`. Public for the live test that pins its
-/// plan.
-pub const ERASE_SQL: &str = "DELETE FROM wa_server_events \
-     WHERE tenant_id = $1 AND phone_number_id = $2 \
-       AND contacts && $3::text[]";
+/// [`Outbox::erase_contacts`]'s statement, `sql/events/erase_contacts.sql`:
+/// `$1` the tenant, `$2` the number, `$3` the identities. The tenant's own
+/// rows only: `tenant_id = $1` never matches an operator-only row
+/// (`NULL`). The tenant is read by `tenant_id` (no index leads with it),
+/// not `stream` (the primary key's first column), so that the planner's
+/// only index is `wa_server_events_contacts_idx`. Public for the live test
+/// that pins its plan.
+pub const ERASE_SQL: &str = sql::events::ERASE_CONTACTS;
