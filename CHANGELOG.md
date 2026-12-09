@@ -40,6 +40,22 @@ decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
   `migrate` refuses the migrated database (`VersionMissing(5)`). The
   function names are stable identifiers (a change is a `_v2`), added and
   awaiting the owner's confirmation before the first release.
+- **`meta-whatsapp-server-store-postgres`: every statement is a file** of
+  its `sql/<area>/<operation>.sql`, embedded with `include_str!` (no SQL
+  text, `format!` or column-list constant left in its Rust), and the
+  `doctor` command's existence check is `meta-whatsapp-server`'s
+  `sql/doctor/table_exists.sql`. Migration 12 (`store functions`) adds
+  seven functions, each one call for what a transaction ran one round
+  trip at a time, with the same statements, order, locks, answers and
+  error classes: `wa_server_tenant_delete_v1`,
+  `wa_server_idempotency_claim_v1` and
+  `wa_server_admin_idempotency_claim_v1`, `wa_server_event_insert_v1`
+  (the outbox insert, its 2 s `lock_timeout` a setting of the function),
+  `wa_server_webhook_endpoint_create_v1`, `wa_server_webhook_fan_out_v1`
+  and `wa_server_webhook_settle_v1` (names pending the owner's
+  confirmation). The expand-only check now searches only trigger
+  functions' bodies and the statements, and allows `CREATE FUNCTION
+  wa_server_<area>_<op>_v<n>`, never `CREATE OR REPLACE` or `DROP`.
 
 ### Changed (CrateStack 0.23)
 
