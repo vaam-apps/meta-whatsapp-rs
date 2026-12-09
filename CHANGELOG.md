@@ -12,6 +12,20 @@ matrix, [docs/parity.md](docs/parity.md) and
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) for the decisions (all but one
 decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
 
+### Changed (SQL in `.sql` files)
+
+- **The SQLite adapters' statements are `.sql` files**:
+  `SqliteKvStore` and `SqliteConversationStore` run the 58 statements under
+  `crates/meta-whatsapp-adapters/sql/sqlite/` (`kv/`, `conversation/` and
+  its `erase/`, `purge/`, `trim/`, and `begin_write.sql`), one per file,
+  embedded with `include_str!` and rendered for the store's `TablePrefix`
+  once at construction; no SQL text is left in their Rust. SQLite has no
+  stored procedures: the write transactions (`BEGIN IMMEDIATE`) still chain
+  the statements from Rust, unchanged, and no migration is added. A test
+  checks that every file names its tables through `{prefix}`, holds one
+  statement, leaves no placeholder once rendered and is embedded by a
+  store. No behaviour changes.
+
 ### Changed (CrateStack 0.23)
 
 - **CrateStack 0.17.2 → 0.23.1** (roadmap S12's upgrade path): every

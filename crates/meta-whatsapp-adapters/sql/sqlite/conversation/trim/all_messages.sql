@@ -1,0 +1,15 @@
+-- trim_conversations, every number, step 2 of 2: the messages.
+-- ?1 the rows each conversation keeps, ?2 NULL (every number).
+-- Each conversation's rows ranked newest first by `(ts, id)`, the
+-- history's order (`messages_conversation_idx`): the summaries whose
+-- latest message ranks beyond the cap are deleted first (their ranking must
+-- see the rows before they go), then those messages, in one write
+-- transaction, so both statements rank the same rows. The `ranked` CTE is
+-- written out in the four trim/*.sql files and must stay identical in each
+-- but for its scope.
+WITH ranked AS (SELECT phone_number_id, contact, id, row_number() OVER (
+    PARTITION BY phone_number_id, contact ORDER BY ts DESC, id DESC) AS n
+  FROM {prefix}messages WHERE ?2 IS NULL)
+DELETE FROM {prefix}messages
+WHERE (phone_number_id, id) IN
+  (SELECT phone_number_id, id FROM ranked WHERE n > ?1)
