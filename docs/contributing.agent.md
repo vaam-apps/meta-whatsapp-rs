@@ -109,6 +109,18 @@ phone number alone.
 - **Secrets** (`AccessToken`, `AppSecret`, OTP codes, PINs) never reach
   `Debug`, logs, error messages, or URLs we log. `GraphRequest`'s `Debug`
   omits the query for this reason.
+- **SQL lives in `.sql` files**, never in Rust strings: one statement per
+  file under `crates/<crate>/sql/<area>/<operation>.sql`, embedded with
+  `include_str!` and, in the library adapters, rendered for the store's
+  `TablePrefix` once at construction (`TablePrefix::render`, the same
+  `{prefix}` placeholder the migrations use). A statement has one fixed
+  shape: a variable list is bound as an array (`= ANY($1)`, `unnest`; on
+  SQLite `json_each`), never spliced. A Postgres transaction of several
+  round trips becomes one function when it keeps its locks, answers and
+  errors exactly; the function is created by a new migration and named
+  with a version (`{prefix}<area>_<op>_v1`, `wa_server_<area>_<op>_v1`),
+  a stable identifier: a change is a `_v2` beside it, never `CREATE OR
+  REPLACE` of what a previous release calls. Tests may keep inline SQL.
 - **No unwrap/expect/panic in library code** (clippy denies them via
   `-D warnings`); tests may.
 - **Tests** use `meta_whatsapp_core::testing::ScriptedTransport`; assert method, path,

@@ -279,9 +279,6 @@ pub use kv::PostgresKvStore;
 /// the names of their time (docs/architecture.md § "Stable identifiers").
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
-/// The placeholder the migration files use for the table prefix.
-const PLACEHOLDER: &str = "{prefix}";
-
 /// Create or upgrade the tables with the default `wa_` prefix. Idempotent and
 /// safe to run from several instances at once (sqlx takes an advisory lock).
 pub async fn migrate(pool: &PgPool) -> Result<(), StorageError> {
@@ -304,7 +301,7 @@ fn migrations(prefix: &TablePrefix) -> Vec<Migration> {
         .map(|m| {
             // Safe to splice: the prefix is validated (see `TablePrefix`)
             // and the rest is this crate's own SQL.
-            let sql = AssertSqlSafe(m.sql.as_str().replace(PLACEHOLDER, prefix.as_str()));
+            let sql = AssertSqlSafe(prefix.render(m.sql.as_str()));
             Migration::new(
                 m.version,
                 m.description.clone(),
@@ -331,6 +328,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+    use crate::store::table_prefix::PLACEHOLDER;
     use crate::store::table_prefix::MAX_PREFIX_LEN;
 
     /// What a database migrated before the rename to meta-whatsapp-rs
@@ -406,7 +404,7 @@ mod tests {
     fn longest_derived_identifier_fits_postgres_limit() {
         let prefix = TablePrefix::new("a".repeat(MAX_PREFIX_LEN)).unwrap();
         for m in MIGRATIONS.iter() {
-            let sql = m.sql.as_str().replace(PLACEHOLDER, prefix.as_str());
+            let sql = prefix.render(m.sql.as_str());
             for word in sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
                 if word.starts_with(prefix.as_str()) {
                     assert!(word.len() <= 63, "`{word}` exceeds 63 bytes");

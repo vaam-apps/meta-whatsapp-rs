@@ -91,9 +91,6 @@ pub use super::TablePrefix;
 pub use conversation::SqliteConversationStore;
 pub use kv::SqliteKvStore;
 
-/// The placeholder the migration files use for the table prefix.
-const PLACEHOLDER: &str = "{prefix}";
-
 /// The migrations: `(version, description, template)`. sqlx records each
 /// one's checksum: an edit to a released one makes `migrate` refuse every
 /// database it ran on, so a change is a new migration.
@@ -165,7 +162,7 @@ fn migrations(prefix: &TablePrefix) -> Vec<Migration> {
         .map(|(version, description, sql)| {
             // Safe to splice: the prefix is validated (see `TablePrefix`)
             // and the rest is this crate's own SQL.
-            let sql = AssertSqlSafe(sql.replace(PLACEHOLDER, prefix.as_str()));
+            let sql = AssertSqlSafe(prefix.render(sql));
             Migration::new(
                 *version,
                 (*description).into(),
@@ -247,6 +244,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+    use crate::store::table_prefix::PLACEHOLDER;
 
     /// The checksum sqlx records for each migration under the default
     /// prefix (SHA-384 of its SQL as `migrate` runs it). An edit to a
