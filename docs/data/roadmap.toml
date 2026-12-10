@@ -160,7 +160,7 @@ decisive = "the spike passes the core conformance suite's outbox cases, the cros
 
 [[item]]
 id = "U1"
-done = false
+done = true
 title = "Domain errors in CrateStack"
 rows = []
 after = "nothing. The owner merges it (§ Owner touchpoints)."
@@ -168,7 +168,7 @@ decisive = "a procedure returning a domain error answers the §5 body byte for b
 
 [[item]]
 id = "U2"
-done = false
+done = true
 title = "A `tls-aws-lc-rs` feature on `cratestack-sqlx`"
 rows = []
 after = "nothing. The owner merges it."
@@ -176,7 +176,7 @@ decisive = "with the feature on, `cargo tree -e features` of a test crate shows 
 
 [[item]]
 id = "U3"
-done = false
+done = true
 title = "Relax CrateStack's `sqlx = \"=0.9.0\"` pin to `~0.9`"
 rows = []
 after = "nothing. The owner merges it."

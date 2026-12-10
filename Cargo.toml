@@ -209,7 +209,7 @@ multer = { version = "3", default-features = false }
 # dependency. `cratestack-api` is CrateStack's facade for `db = None`
 # schemas (procedures only, no sqlx), and the code its macros generate
 # names `::cratestack::` paths, hence the key. Every `cratestack*` crate
-# is pinned to one minor, 0.23 since 2026-12-09 (0.17 when the adapter was
+# is pinned to one minor, 0.24 since 2026-12-10 (0.17 when the adapter was
 # written; `cratestack-api` requires its siblings at that same release;
 # roadmap S12 adds the test that keeps them so, and the upgrade cadence).
 # No default features: `decimal-rust-decimal` serves `Decimal` fields, and
@@ -220,7 +220,7 @@ multer = { version = "3", default-features = false }
 # `ring` provider beside the aws-lc-rs one the rest of the tree uses, so
 # the binary installs aws-lc-rs as the process default at start
 # (`meta_whatsapp_server::tls`, D20 (b)).
-cratestack = { package = "cratestack-api", version = "~0.23.1", default-features = false, features = ["codec-json"] }
+cratestack = { package = "cratestack-api", version = "~0.24.0", default-features = false, features = ["codec-json"] }
 
 # Dev, and the service's logs (crates/meta-whatsapp-server-http adds `json`):
 # the examples use it to make the library's `tracing` output visible.

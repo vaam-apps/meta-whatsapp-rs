@@ -12,6 +12,19 @@ matrix, [docs/parity.md](docs/parity.md) and
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) for the decisions (all but one
 decided on 2026-09-26; #46, added on 2026-10-26, is left open too).
 
+### Changed (CrateStack 0.24)
+
+- **CrateStack 0.23.1 → 0.24.0**, the release that carries upstream U1–U3:
+  every `cratestack*` requirement moves to `~0.24.0`.
+  `meta-whatsapp-server-store-cratestack` turns on `cratestack-pg`'s new
+  `tls-aws-lc-rs` feature, so its sqlx connects through rustls on aws-lc-rs,
+  the provider the rest of the tree uses, and no longer through `ring`.
+  CrateStack's HTTP client still brings `ring`, so the binary still installs
+  aws-lc-rs as the process default at start (D20 (b)).
+- **sqlx 0.9.1**: CrateStack requires `~0.9` now (U3), so the lock moves
+  off 0.9.0, and with it the bundled SQLite past 3.54.0.
+  `deny.toml` no longer ignores RUSTSEC-2026-0459.
+
 ### Changed (SQL in `.sql` files)
 
 - **The SQLite adapters' statements are `.sql` files**:

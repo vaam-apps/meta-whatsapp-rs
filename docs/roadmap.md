@@ -17,12 +17,6 @@ Each item is one pull request. The pull request:
   [categories.md](categories.md) and [coverage.md](coverage.md);
 - sets `done = true` in the data file and drops the item from this page.
 
-## CrateStack, upstream (U)
-
-- **U1. Domain errors in CrateStack** After: nothing. The owner merges it (§ Owner touchpoints).
-- **U2. A `tls-aws-lc-rs` feature on `cratestack-sqlx`** After: nothing. The owner merges it.
-- **U3. Relax CrateStack's `sqlx = "=0.9.0"` pin to `~0.9`** After: nothing. The owner merges it.
-
 ## The service's modular split (S)
 
 - **S13. `meta-whatsapp-server-api-cratestack` parity** After: S10.
@@ -77,8 +71,6 @@ everything else goes into the parity-completion report.
   the owner on 2026-11-02: yes**, for `minicbor` and `minicbor-serde`
   only. S10 added the scoped exception to `deny.toml` when CrateStack
   entered the workspace; nothing waits on the owner for it any more.
-- **The merges of U1–U3** in the owner's cratestack repository. S16's
-  default flip waits on U1.
 - **Publishing**: to crates.io (parity row 115) and to npm (D11, M4).
   Crate and package names and versions are permanent, and the tokens
   are the owner's.
