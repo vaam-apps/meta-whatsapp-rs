@@ -6,7 +6,7 @@
 //! This test reads every manifest in the workspace (the root's
 //! `[workspace.dependencies]` and each member's own tables) and `Cargo.lock`,
 //! and fails when a `cratestack*` requirement is not pinned to one minor
-//! (`~0.23.1`, not `0.23`, `^0.23`, `*` or `>=0.23`), when two of them are
+//! (`~0.24.0`, not `0.24`, `^0.24`, `*` or `>=0.24`), when two of them are
 //! pinned to different requirements, or when the lock resolves them to
 //! different versions. A weekly job (`.github/workflows/cratestack-release.yml`)
 //! opens the issue that starts an upgrade.

@@ -19,19 +19,9 @@ unmaintained = "workspace"
 # arrive as JSON, the World refuses file reads, and meta-whatsapp-typst is an opt-in
 # feature. Both advisories need attacker-controlled XML. Remove these ignores
 # as soon as typst ships citationberg on quick-xml >= 0.41.
-#
-# SQLite before 3.54.0 (CVE-2026-119375), bundled by libsqlite3-sys 0.37
-# through sqlx-sqlite 0.9.0: uninitialized page-cache memory when a database
-# file is opened beside a crafted `-wal` file of another page size. Only the
-# SQLite adapter (feature `sqlite`) opens SQLite, and only the database the
-# deployer names, a file no less trusted party writes. sqlx 0.9.1 accepts the
-# patched libsqlite3-sys 0.39, but CrateStack pins `sqlx = "=0.9.0"`, which
-# holds the whole graph on 0.9.0 (roadmap U3 relaxes that pin). Remove this
-# ignore with the CrateStack release that carries U3 and the move to sqlx 0.9.1.
 ignore = [
   { id = "RUSTSEC-2026-0194", reason = "quick-xml via typst CSL parsing; templates are trusted, no untrusted XML reaches it" },
   { id = "RUSTSEC-2026-0195", reason = "quick-xml via typst CSL parsing; templates are trusted, no untrusted XML reaches it" },
-  { id = "RUSTSEC-2026-0459", reason = "bundled SQLite < 3.54 via sqlx-sqlite 0.9.0, held there by CrateStack's sqlx =0.9.0 pin (roadmap U3); only the deployer's own database file is opened" },
 ]
 
 [licenses]

@@ -12,8 +12,8 @@
 //! constructed, installs `ring` as the default if nothing did first (which
 //! the Graph client's reqwest would then use).
 //!
-//! sqlx names its provider itself (aws-lc-rs here; `ring` in a build with
-//! CrateStack's sqlx crate, until upstream U2), except in one place: with
+//! sqlx names its provider itself (aws-lc-rs, CrateStack's sqlx crate
+//! included through its `tls-aws-lc-rs` feature), except in one place: with
 //! `sslmode=verify-ca` (the server's certificate checked against the CA,
 //! not its host name) it builds the certificate verifier from the process
 //! default, so in a build with both providers and none installed, every

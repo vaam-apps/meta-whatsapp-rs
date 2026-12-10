@@ -22,13 +22,15 @@ name = "meta_whatsapp_server_store_cratestack"
 # workspace dependency: the workspace's `cratestack` key is `cratestack-api`
 # (`db = None`), and Cargo cannot rename a package through
 # `workspace = true`. Pinned as the workspace pins its sibling, to one
-# minor (`~0.23.1`); `crates/meta-whatsapp-rs/tests/cratestack_pins.rs`
+# minor (`~0.24.0`); `crates/meta-whatsapp-rs/tests/cratestack_pins.rs`
 # keeps every `cratestack*` requirement in the repository to one minor and
 # one version (roadmap S12). Without default features: `postgres` brings
-# sqlx (and with it `ring`, beside the aws-lc-rs the rest of the tree uses,
-# D20 (b)); `decimal-rust-decimal` serves `Decimal` fields, and the schema
-# has none; no JSON codec, as nothing here is served over HTTP.
-cratestack = { package = "cratestack-pg", version = "~0.23.1", default-features = false, features = ["postgres"] }
+# sqlx, and `tls-aws-lc-rs` (CrateStack 0.24, upstream U2) has it connect
+# through rustls on aws-lc-rs, the provider the rest of the tree uses, where
+# the default `tls-ring` would add `ring` (D20 (b)); `decimal-rust-decimal`
+# serves `Decimal` fields, and the schema has none; no JSON codec, as
+# nothing here is served over HTTP.
+cratestack = { package = "cratestack-pg", version = "~0.24.0", default-features = false, features = ["postgres", "tls-aws-lc-rs"] }
 # The code `include_server_schema!` generates derives serde's traits by the
 # crate's own name.
 serde.workspace = true
