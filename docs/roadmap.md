@@ -17,12 +17,6 @@ Each item is one pull request. The pull request:
   [categories.md](categories.md) and [coverage.md](coverage.md);
 - sets `done = true` in the data file and drops the item from this page.
 
-## CrateStack, upstream (U)
-
-- **U1. Domain errors in CrateStack** After: nothing. The owner merges it (§ Owner touchpoints).
-- **U2. A `tls-aws-lc-rs` feature on `cratestack-sqlx`** After: nothing. The owner merges it.
-- **U3. Relax CrateStack's `sqlx = "=0.9.0"` pin to `~0.9`** After: nothing. The owner merges it.
-
 ## The service's modular split (S)
 
 - **S13. `meta-whatsapp-server-api-cratestack` parity** After: S10.
@@ -77,8 +71,13 @@ everything else goes into the parity-completion report.
   the owner on 2026-11-02: yes**, for `minicbor` and `minicbor-serde`
   only. S10 added the scoped exception to `deny.toml` when CrateStack
   entered the workspace; nothing waits on the owner for it any more.
-- **The merges of U1–U3** in the owner's cratestack repository. S16's
-  default flip waits on U1.
+- **CrateStack 0.24.0 on crates.io.** U1–U3 are merged in the cratestack
+  repository and tagged `v0.24.0` (on `2a5ef25`, 2026-12-10); its publish
+  workflow had not run yet. The adoption pull request,
+  [#171](https://github.com/vaam-apps/meta-whatsapp-rs/pull/171), moves
+  the workspace to `~0.24.0`, sqlx through `tls-aws-lc-rs` and no SQLite
+  advisory ignore. It merges once both `cratestack-api` and
+  `cratestack-pg` 0.24.0 resolve from crates.io and `just ci` exits 0.
 - **Publishing**: to crates.io (parity row 115) and to npm (D11, M4).
   Crate and package names and versions are permanent, and the tokens
   are the owner's.
